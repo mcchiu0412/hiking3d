@@ -1,6 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
+const APP_VERSION = 'v5'; // shown on the map; raise it with every release
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -1001,6 +1002,11 @@ map.on('load', () => {
   window._ready = true;
 });
 
+$('ver').textContent = APP_VERSION;
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  if (navigator.serviceWorker.controller) { // an older copy is running: switch to the new one as soon as it takes over
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloaded) { reloaded = true; location.reload(); } });
+  }
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
