@@ -151,6 +151,55 @@ function terrainEle(lon, lat) {
     return e != null && isFinite(e) && e !== 0 ? e : null;
   } catch (err) { return null; }
 }
+/* Ground height read straight from the elevation tiles. The map can only answer for terrain tiles it has loaded
+   for the current view, and in real view the tile under the camera is often not one of them. */
+const dem = { tiles: new Map(), max: 40 };
+function demTile(z, x, y) {
+  const key = z + '/' + x + '/' + y;
+  let t = dem.tiles.get(key);
+  if (t) {
+    if (t.failed && Date.now() - t.failed > 30000) dem.tiles.delete(key); else return t;
+  }
+  t = { data: null, failed: 0 };
+  dem.tiles.set(key, t);
+  if (dem.tiles.size > dem.max) dem.tiles.delete(dem.tiles.keys().next().value);
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.onload = () => {
+    try {
+      const cv = document.createElement('canvas');
+      cv.width = cv.height = 256;
+      const ctx = cv.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(img, 0, 0, 256, 256);
+      t.data = ctx.getImageData(0, 0, 256, 256).data;
+    } catch (e) { t.failed = Date.now(); }
+  };
+  img.onerror = () => { t.failed = Date.now(); };
+  img.src = DEM_URL.replace('{z}', z).replace('{x}', x).replace('{y}', y);
+  return t;
+}
+function demSample(lon, lat, z, spread) { // highest value within `spread` pixels; null until the tile has arrived
+  const n = 2 ** z;
+  const fx = (lon + 180) / 360 * n, fy = (1 - Math.asinh(Math.tan(lat * RAD)) / Math.PI) / 2 * n;
+  const x = Math.floor(fx), y = Math.floor(fy);
+  const t = demTile(z, x, y);
+  if (!t.data) return null;
+  const px = Math.floor((fx - x) * 256), py = Math.floor((fy - y) * 256);
+  let best = -Infinity;
+  for (let dy = -spread; dy <= spread; dy++) {
+    for (let dx = -spread; dx <= spread; dx++) {
+      const i = (Math.max(0, Math.min(255, py + dy)) * 256 + Math.max(0, Math.min(255, px + dx))) * 4;
+      const e = t.data[i] * 256 + t.data[i + 1] + t.data[i + 2] / 256 - 32768;
+      if (e > best) best = e;
+    }
+  }
+  return best;
+}
+function groundEle(lon, lat) { // never lower than any terrain model the map might be drawing here
+  const v = [demSample(lon, lat, DEM_MAXZ, 1), demSample(lon, lat, 11, 0), terrainEle(lon, lat)].filter((e) => e != null);
+  return v.length ? Math.max(...v) : null;
+}
+
 function buildGhostLine(pts, color) {
   if (!pts || pts.length < 2) return null;
   const step = Math.max(1, Math.ceil(pts.length / 4000));
@@ -352,19 +401,45 @@ function renderReal() {
   if (now - real.t < 50) return;
   real.t = now;
   const pos = viewPos() || real.anchor;
-  const g = terrainEle(pos[0], pos[1]);
-  if (g != null) real.ground = real.ground == null ? g : real.ground + (g - real.ground) * 0.2;
+  const g = groundEle(pos[0], pos[1]);
+  // rise at once so the camera is never under the surface; settle downwards gently
+  if (g != null) real.ground = real.ground == null || g > real.ground ? g : real.ground + (g - real.ground) * 0.2;
   const ground = real.ground != null ? real.ground : (!sim && fix && fix.alt != null ? fix.alt : 0);
   const brg = real.h != null ? real.h : map.getBearing();
-  const pitch = Math.max(25, Math.min(140, real.p != null ? real.p : map.getPitch()));
+  let pitch = Math.max(25, Math.min(140, real.p != null ? real.p : map.getPitch()));
+  if (Math.abs(pitch - 90) < 0.1) pitch = pitch < 90 ? 89.9 : 90.1; // exactly level has no ground point under the screen centre and never finishes loading
   const key = [pos[0], pos[1], Math.round(ground), brg.toFixed(1), pitch.toFixed(1)].join();
   if (key === real.key) return;
   real.key = key;
-  map.jumpTo(map.calculateCameraOptionsFromCameraLngLatAltRotation(new maplibregl.LngLat(pos[0], pos[1]), ground + EYE_HEIGHT, brg, pitch, 0));
+  // The map "centre" is a point on the line of sight, and MapLibre's near clipping plane sits at about 1/48 of the
+  // camera-to-centre distance. The library's own centre is where the line of sight meets sea level: kilometres
+  // away when looking level, so everything within hundreds of metres was clipped and the skirts of far tiles
+  // showed as a striped wall. Keep the centre within 100 m; looking down, put it where the sight line meets the
+  // ground so its height (used as the assumed height of tiles whose elevation is not loaded yet) is realistic.
+  const camAlt = ground + EYE_HEIGHT, pr = pitch * RAD;
+  const D = pitch < 90 ? Math.min(100, EYE_HEIGHT / Math.max(Math.cos(pr), 1e-6)) : 100;
+  const tgt = destPoint(pos, brg, D * Math.sin(pr));
+  const o = map.calculateCameraOptionsFromTo(new maplibregl.LngLat(pos[0], pos[1]), camAlt,
+    new maplibregl.LngLat(tgt[0], tgt[1]), camAlt - D * Math.cos(pr));
+  o.bearing = brg; o.pitch = pitch;
+  map.jumpTo(o);
+}
+// Tile detail for real view: simply by distance from the camera. MapLibre's default lowers detail sharply at
+// grazing angles, which at eye level leaves the ground around you as a smear of low-zoom tiles.
+function realTileZoom(centerZoom, dist2d, distZ, distCenter) {
+  return centerZoom - 1 + Math.log2(distCenter / Math.max(Math.hypot(dist2d, distZ), distCenter / 8));
+}
+function setTileZoomFn(fn) {
+  for (const id of Object.keys(BASES).concat(['dem', 'route', 'rec'])) {
+    const s = map.getSource(id);
+    if (s) s.calculateTileZoom = fn;
+  }
 }
 function setRealView(on) {
   if (on === real.on) return;
   real.on = on;
+  setTileZoomFn(on ? realTileZoom : undefined);
+  document.body.classList.toggle('real', on);
   $('b-real').classList.toggle('on', on);
   const pos = viewPos() || map.getCenter().toArray();
   if (on) {
@@ -407,9 +482,9 @@ function birdseye() {
     if (dist(c, route.pts[j]) > 30) brg = bearing(c, route.pts[j]);
   } else if (heading != null) brg = heading;
   // camera 800 m above you and 1 km behind, looking at a point 500 m ahead of you
-  const ground = terrainEle(c[0], c[1]) || (!sim && fix && fix.alt) || 0;
+  const ground = groundEle(c[0], c[1]) || (!sim && fix && fix.alt) || 0;
   const camPos = destPoint(c, brg + 180, 1000), target = destPoint(c, brg, 500);
-  const camAlt = Math.max(ground + 800, (terrainEle(camPos[0], camPos[1]) || 0) + 400);
+  const camAlt = Math.max(ground + 800, (groundEle(camPos[0], camPos[1]) || 0) + 400);
   const o = map.calculateCameraOptionsFromTo(new maplibregl.LngLat(camPos[0], camPos[1]), camAlt,
     new maplibregl.LngLat(target[0], target[1]), terrainEle(target[0], target[1]) || ground);
   follow = 0; setFollow(0);
@@ -434,7 +509,7 @@ function setSim(p) {
   if (p) {
     simMarker.setLngLat(p).addTo(map);
     real.ground = null; real.key = '';
-    const e = terrainEle(p[0], p[1]);
+    const e = groundEle(p[0], p[1]);
     toast(`已選地點 ${p[1].toFixed(5)}°, ${p[0].toFixed(5)}°` + (e != null ? `，地形高度約 ${Math.round(e)} m` : '') + '。可按「鳥瞰」或「實景」。', 5000);
   } else {
     simMarker.remove();
@@ -636,7 +711,7 @@ function updateNav() {
 
   const off = b.d > OFF_ROUTE_M && fix.acc <= OFF_ROUTE_M;
   offCount = off ? offCount + 1 : (b.d <= OFF_ROUTE_M ? 0 : offCount);
-  const show = offCount >= 3;
+  const show = offCount >= 3 && b.d <= 2000; // farther than 2 km: you are simply not on this hike yet
   $('banner').hidden = !show;
   $('banner').textContent = `已偏離路線 ${Math.round(b.d)} m`;
   $('stats').classList.toggle('off', show);
