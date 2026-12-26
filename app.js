@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v15'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v16'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -531,7 +531,18 @@ function setTileZoomFn(fn) {
     if (s) s.calculateTileZoom = fn;
   }
 }
-function hoverLabel() { $('hover-val').textContent = '離地 ' + (hoverH < 1000 ? Math.round(hoverH) + ' m' : (hoverH / 1000).toFixed(2) + ' km'); }
+function hoverLabel() {
+  $('hover-val').textContent = hoverH < 1000 ? Math.round(hoverH) + ' m' : (hoverH / 1000).toFixed(2) + ' km';
+  const f = Math.log(hoverH / HOVER_MIN) / Math.log(HOVER_MAX / HOVER_MIN);
+  $('hover-fill').style.height = (f * 100) + '%';
+  $('hover-thumb').style.bottom = `calc(16px + ${f} * (100% - 32px))`;
+}
+function setHoverH(h, save) {
+  hoverH = Math.max(HOVER_MIN, Math.min(HOVER_MAX, h));
+  if (real.hover) real.eye = hoverH;
+  hoverLabel();
+  if (save) store.set('hoverH', Math.round(hoverH));
+}
 function setRealView(on, hov) {
   hov = !!(on && hov);
   if (on === real.on && hov === real.hover) return;
@@ -543,9 +554,8 @@ function setRealView(on, hov) {
   $('hover-box').hidden = !hov;
   meEl.style.visibility = on && !hov ? 'hidden' : ''; // from the air your own position is worth seeing
   if (hov) {
-    $('hover-h').value = Math.round(100 * Math.log(hoverH / HOVER_MIN) / Math.log(HOVER_MAX / HOVER_MIN));
     hoverLabel();
-    toast('騰空：拖左側滑桿調整離地高度；轉動手機（或兩指旋轉畫面）可環顧四周。', 5000);
+    toast('騰空：上下拖左側拉桿（或按 ▲▼）調整離地高度；轉動手機（或兩指旋轉畫面）可環顧四周。', 5000);
   }
   if (on && was) return; // only switched between eye level and hovering
   setTileZoomFn(on ? realTileZoom : undefined);
@@ -1091,11 +1101,28 @@ $('b-loc').addEventListener('click', () => {
 $('b-bird').addEventListener('click', () => { ensureCompass(); ensureAudio(); birdseye(); });
 $('b-real').addEventListener('click', () => { ensureCompass(); ensureAudio(); startGps(); setRealView(!(real.on && !real.hover), false); });
 $('b-hover').addEventListener('click', () => { ensureCompass(); ensureAudio(); startGps(); setRealView(!real.hover, true); });
-$('hover-h').addEventListener('input', () => {
-  hoverH = HOVER_MIN * Math.pow(HOVER_MAX / HOVER_MIN, $('hover-h').value / 100);
-  real.eye = hoverH; hoverLabel();
-});
-$('hover-h').addEventListener('change', () => store.set('hoverH', Math.round(hoverH)));
+{ // height lever: drag anywhere on the track; the finger's height on the track is the value (log scale)
+  const track = $('hover-track');
+  let dragging = false;
+  const at = (e) => {
+    const r = track.getBoundingClientRect(), pad = 16; // thumb radius: the ends stay reachable
+    const f = Math.max(0, Math.min(1, (r.bottom - pad - e.clientY) / (r.height - 2 * pad)));
+    setHoverH(HOVER_MIN * Math.pow(HOVER_MAX / HOVER_MIN, f), false);
+  };
+  track.addEventListener('pointerdown', (e) => { e.preventDefault(); dragging = true; try { track.setPointerCapture(e.pointerId); } catch (x) { /* fine */ } at(e); });
+  track.addEventListener('pointermove', (e) => { if (dragging) { e.preventDefault(); at(e); } });
+  const end = () => { if (dragging) { dragging = false; setHoverH(hoverH, true); } };
+  track.addEventListener('pointerup', end); track.addEventListener('pointercancel', end);
+  // ▲▼: one tap = 15 %; hold to keep going
+  const hold = (id, k) => {
+    let t = 0;
+    const stop = () => { clearInterval(t); t = 0; setHoverH(hoverH, true); };
+    $(id).addEventListener('pointerdown', (e) => { e.preventDefault(); setHoverH(hoverH * k, false); clearInterval(t); t = setInterval(() => setHoverH(hoverH * k, false), 180); });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach((n) => $(id).addEventListener(n, () => { if (t) stop(); }));
+    $(id).addEventListener('contextmenu', (e) => e.preventDefault());
+  };
+  hold('hover-up', 1.15); hold('hover-down', 1 / 1.15);
+}
 $('b-3d').addEventListener('click', () => { setRealView(false); set3d(!is3d); });
 $('b-see').addEventListener('click', () => {
   seeThrough = !seeThrough; store.set('seeThrough', seeThrough);

@@ -22,7 +22,7 @@
 <link rel="apple-touch-icon" href="icons/yushan-180.png">
 <link rel="icon" href="icons/yushan-192.png">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=15">
+<link rel="stylesheet" href="style.css?v=16">
 </head>
 <body>
 <header id="stats">
@@ -52,7 +52,12 @@
     <button id="b-3d" type="button" class="on">3D</button>
     <button id="b-see" type="button">透視</button>
   </div>
-  <div id="hover-box" hidden><span id="hover-val"></span><div class="track"><input id="hover-h" type="range" min="0" max="100" step="1" value="54" aria-label="離地高度"></div><small>高度</small></div>
+  <div id="hover-box" hidden>
+    <small>離地</small><b id="hover-val"></b>
+    <button id="hover-up" type="button" aria-label="升高">▲</button>
+    <div id="hover-track"><div class="rail"><div id="hover-fill"></div></div><div id="hover-thumb"></div></div>
+    <button id="hover-down" type="button" aria-label="降低">▼</button>
+  </div>
   <div id="toast" hidden></div>
 
   <section class="sheet" id="sheet-route" hidden>
@@ -138,6 +143,6 @@
 </nav>
 
 <script src="vendor/maplibre-gl.js"></script>
-<script src="app.js?v=15"></script>
+<script src="app.js?v=16"></script>
 </body>
 </html>
