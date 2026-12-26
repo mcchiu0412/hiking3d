@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v7'; // shown on the map; raise it with every release
+const APP_VERSION = 'v8'; // shown on the map; raise it with every release
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -88,6 +88,7 @@ const style = {
   sources: {
     dem: { type: 'raster-dem', tiles: [DEM_URL], tileSize: 256, maxzoom: DEM_MAXZ, encoding: 'terrarium', attribution: '地形：AWS Terrain Tiles' },
   },
+  transition: { duration: 0, delay: 0 }, // paint changes apply at once; a fade left the cached ground textures half-way
   layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#dfe6dc' } }],
   sky: {
     'sky-color': '#7fb0e6', 'horizon-color': '#e4edf5', 'fog-color': '#e4edf5',
@@ -146,36 +147,42 @@ function applyBase() {
    every terrain tile is drawn without being rejected by the depth test, and the map texture is made partly
    transparent, so the ground behind a hill blends through the hill. The side skirts MapLibre hangs under each
    tile (u_ele_delta) are flattened, otherwise they would show as walls. */
-const xray = { on: false, progs: new WeakMap(), byLoc: new WeakMap(), cur: null, depthFunc: 0 };
+const xray = { on: false, applied: null, progs: new WeakMap() };
 (function installXray() {
   const gl = map.painter.context.gl;
-  xray.depthFunc = gl.LESS;
-  const useProgram = gl.useProgram.bind(gl), getLoc = gl.getUniformLocation.bind(gl), u1f = gl.uniform1f.bind(gl);
-  const depthFunc = gl.depthFunc.bind(gl), drawEl = gl.drawElements.bind(gl);
-  gl.useProgram = (p) => { xray.cur = p; useProgram(p); };
-  gl.getUniformLocation = (p, name) => {
-    const l = getLoc(p, name);
-    if (l && (name === 'u_ele_delta' || name === 'u_fog_matrix')) { // the on-screen terrain program is the one with both
-      const r = xray.progs.get(p) || { ele: null, fog: false, val: 0 };
-      if (name === 'u_ele_delta') { r.ele = l; xray.byLoc.set(l, r); } else r.fog = true;
-      xray.progs.set(p, r);
-    }
-    return l;
-  };
-  gl.uniform1f = (l, v) => { const r = l && xray.byLoc.get(l); if (r) r.val = v; u1f(l, v); };
-  gl.depthFunc = (f) => { xray.depthFunc = f; depthFunc(f); };
+  const drawEl = gl.drawElements.bind(gl);
+  // Only this one call is replaced, and only while see-through is on. The GL state it changes is read first and
+  // put back straight after, so MapLibre's own record of the state stays true.
   gl.drawElements = (mode, count, type, offset) => {
-    const r = xray.on && xray.cur && xray.progs.get(xray.cur);
-    if (r && r.ele && r.fog) {
-      u1f(r.ele, 0); depthFunc(gl.ALWAYS);
-      drawEl(mode, count, type, offset);
-      depthFunc(xray.depthFunc); u1f(r.ele, r.val);
-    } else drawEl(mode, count, type, offset);
+    if (xray.on) {
+      const p = gl.getParameter(gl.CURRENT_PROGRAM);
+      let r = p && xray.progs.get(p);
+      if (p && !r) { // the on-screen terrain program is the one with both of these uniforms
+        r = { ele: gl.getUniformLocation(p, 'u_ele_delta'), fog: gl.getUniformLocation(p, 'u_fog_matrix') };
+        xray.progs.set(p, r);
+      }
+      if (r && r.ele && r.fog) {
+        const func = gl.getParameter(gl.DEPTH_FUNC), delta = gl.getUniform(p, r.ele);
+        gl.uniform1f(r.ele, 0); gl.depthFunc(gl.ALWAYS);
+        drawEl(mode, count, type, offset);
+        gl.depthFunc(func); gl.uniform1f(r.ele, delta);
+        return;
+      }
+    }
+    drawEl(mode, count, type, offset);
   };
 })();
+function refreshTerrainTextures() { // the ground is drawn from cached textures; throw them away so they are redrawn
+  try { if (map.terrain) map.terrain.tileManager.freeRtt(); } catch (e) { /* internal API, optional */ }
+  map.triggerRepaint();
+}
 function applySeeThrough() {
   const on = seeThrough && is3d;
   xray.on = on;
+  if (xray.applied !== on) { // switching: without this the ground kept its half-transparent textures after turning off
+    xray.applied = on;
+    for (const ms of [0, 400, 1000]) setTimeout(refreshTerrainTextures, ms);
+  }
   map.setPaintProperty('bg', 'background-opacity', on ? 0 : 1);
   for (const id of Object.keys(BASES)) map.setPaintProperty(id, 'raster-opacity', on ? 0.5 : 1);
   // shading is opaque where it is dark, which would block the view through a shaded slope
