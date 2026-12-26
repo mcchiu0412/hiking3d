@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v6'; // shown on the map; raise it with every release
+const APP_VERSION = 'v7'; // shown on the map; raise it with every release
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -142,9 +142,44 @@ function applyBase() {
   }
   applySeeThrough();
 }
+/* X-ray terrain. MapLibre has no translucent terrain, so this steps in at the WebGL level: while see-through is on,
+   every terrain tile is drawn without being rejected by the depth test, and the map texture is made partly
+   transparent, so the ground behind a hill blends through the hill. The side skirts MapLibre hangs under each
+   tile (u_ele_delta) are flattened, otherwise they would show as walls. */
+const xray = { on: false, progs: new WeakMap(), byLoc: new WeakMap(), cur: null, depthFunc: 0 };
+(function installXray() {
+  const gl = map.painter.context.gl;
+  xray.depthFunc = gl.LESS;
+  const useProgram = gl.useProgram.bind(gl), getLoc = gl.getUniformLocation.bind(gl), u1f = gl.uniform1f.bind(gl);
+  const depthFunc = gl.depthFunc.bind(gl), drawEl = gl.drawElements.bind(gl);
+  gl.useProgram = (p) => { xray.cur = p; useProgram(p); };
+  gl.getUniformLocation = (p, name) => {
+    const l = getLoc(p, name);
+    if (l && (name === 'u_ele_delta' || name === 'u_fog_matrix')) { // the on-screen terrain program is the one with both
+      const r = xray.progs.get(p) || { ele: null, fog: false, val: 0 };
+      if (name === 'u_ele_delta') { r.ele = l; xray.byLoc.set(l, r); } else r.fog = true;
+      xray.progs.set(p, r);
+    }
+    return l;
+  };
+  gl.uniform1f = (l, v) => { const r = l && xray.byLoc.get(l); if (r) r.val = v; u1f(l, v); };
+  gl.depthFunc = (f) => { xray.depthFunc = f; depthFunc(f); };
+  gl.drawElements = (mode, count, type, offset) => {
+    const r = xray.on && xray.cur && xray.progs.get(xray.cur);
+    if (r && r.ele && r.fog) {
+      u1f(r.ele, 0); depthFunc(gl.ALWAYS);
+      drawEl(mode, count, type, offset);
+      depthFunc(xray.depthFunc); u1f(r.ele, r.val);
+    } else drawEl(mode, count, type, offset);
+  };
+})();
 function applySeeThrough() {
   const on = seeThrough && is3d;
-  for (const id of Object.keys(BASES)) map.setPaintProperty(id, 'raster-opacity', on ? 0.8 : 1);
+  xray.on = on;
+  map.setPaintProperty('bg', 'background-opacity', on ? 0 : 1);
+  for (const id of Object.keys(BASES)) map.setPaintProperty(id, 'raster-opacity', on ? 0.5 : 1);
+  // shading is opaque where it is dark, which would block the view through a shaded slope
+  if (shadePref !== 'off') map.setPaintProperty('hills', 'hillshade-exaggeration', SHADE[shadePref] * (on ? 0.5 : 1));
   $('b-see').classList.toggle('on', seeThrough);
   map.triggerRepaint();
 }
@@ -943,7 +978,7 @@ $('b-see').addEventListener('click', () => {
   seeThrough = !seeThrough; store.set('seeThrough', seeThrough);
   if (seeThrough && !is3d) set3d(true);
   applySeeThrough(); rebuildGhost();
-  if (seeThrough) toast(route || rec.pts.length > 1 ? '透視：被山擋住的路段以粗虛線顯示' : '透視已開啟，但目前沒有路線。請先到「路線」選一條，才看得到被山擋住的路段。', 5000);
+  if (seeThrough) toast('透視：山體變半透明，可看到被擋住的道路與地形' + (route || rec.pts.length > 1 ? '；被擋住的 GPX 路段另以粗虛線標出' : ''), 4500);
 });
 
 $('gpx-file').addEventListener('change', async (ev) => {
@@ -1001,7 +1036,7 @@ $('shade').value = shadePref;
 $('shade').addEventListener('change', () => {
   shadePref = $('shade').value; store.set('shade', shadePref);
   map.setLayoutProperty('hills', 'visibility', shadePref === 'off' ? 'none' : 'visible');
-  if (shadePref !== 'off') map.setPaintProperty('hills', 'hillshade-exaggeration', SHADE[shadePref]);
+  applySeeThrough();
 });
 document.querySelectorAll('input[name=base]').forEach((r) => {
   r.checked = r.value === basePref;
