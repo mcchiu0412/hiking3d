@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v5'; // shown on the map; raise it with every release
+const APP_VERSION = 'v6'; // shown on the map; raise it with every release
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -98,6 +98,19 @@ for (const [id, b] of Object.entries(BASES)) {
   style.sources[id] = { type: 'raster', tiles: [b.url], tileSize: 256, maxzoom: b.maxzoom, attribution: b.attr };
   style.layers.push({ id, type: 'raster', source: id, layout: { visibility: 'none' } });
 }
+// Relief shading on top of the base map: slopes facing away from the north-west light are darkened.
+// Its own copy of the elevation source: sharing one with the 3D terrain gives artefacts.
+const SHADE = { off: 0, mid: 0.45, strong: 0.85 };
+let shadePref = store.get('shade', 'mid');
+style.sources.dem2 = { type: 'raster-dem', tiles: [DEM_URL], tileSize: 256, maxzoom: DEM_MAXZ, encoding: 'terrarium' };
+style.layers.push({
+  id: 'hills', type: 'hillshade', source: 'dem2',
+  layout: { visibility: shadePref === 'off' ? 'none' : 'visible' },
+  paint: {
+    'hillshade-exaggeration': SHADE[shadePref] || 0.45, 'hillshade-illumination-direction': 315, 'hillshade-illumination-anchor': 'map',
+    'hillshade-shadow-color': '#1d2b3a', 'hillshade-highlight-color': '#ffffff', 'hillshade-accent-color': '#33402f',
+  },
+});
 
 const view = store.get('view', { c: [120.957, 23.47], z: 12.5, b: 0 });
 const map = new maplibregl.Map({
@@ -131,7 +144,7 @@ function applyBase() {
 }
 function applySeeThrough() {
   const on = seeThrough && is3d;
-  for (const id of Object.keys(BASES)) map.setPaintProperty(id, 'raster-opacity', on ? 0.55 : 1);
+  for (const id of Object.keys(BASES)) map.setPaintProperty(id, 'raster-opacity', on ? 0.8 : 1);
   $('b-see').classList.toggle('on', seeThrough);
   map.triggerRepaint();
 }
@@ -154,7 +167,7 @@ function terrainEle(lon, lat) {
 }
 /* Ground height read straight from the elevation tiles. The map can only answer for terrain tiles it has loaded
    for the current view, and in real view the tile under the camera is often not one of them. */
-const dem = { tiles: new Map(), max: 40 };
+const dem = { tiles: new Map(), max: 80, version: 0 };
 function demTile(z, x, y) {
   const key = z + '/' + x + '/' + y;
   let t = dem.tiles.get(key);
@@ -173,6 +186,8 @@ function demTile(z, x, y) {
       const ctx = cv.getContext('2d', { willReadFrequently: true });
       ctx.drawImage(img, 0, 0, 256, 256);
       t.data = ctx.getImageData(0, 0, 256, 256).data;
+      dem.version++;
+      if (seeThrough) map.triggerRepaint();
     } catch (e) { t.failed = Date.now(); }
   };
   img.onerror = () => { t.failed = Date.now(); };
@@ -203,21 +218,44 @@ function groundEle(lon, lat) { // never lower than any terrain model the map mig
 
 function buildGhostLine(pts, color) {
   if (!pts || pts.length < 2) return null;
-  const step = Math.max(1, Math.ceil(pts.length / 4000));
-  const xyz = [];
+  const step = Math.max(1, Math.ceil(pts.length / 2000));
+  const xyz = [], ll = [];
   for (let i = 0; i < pts.length; i += step) {
     const p = pts[i];
     let e = terrainEle(p[0], p[1]);
+    if (e == null) e = demSample(p[0], p[1], HID_Z, 0);
     if (e == null) e = (p[2] != null && isFinite(p[2])) ? p[2] : 0;
     const m = maplibregl.MercatorCoordinate.fromLngLat([p[0], p[1]], e + 2);
     xyz.push(m.x, m.y, m.z);
+    ll.push(p[0], p[1], e);
   }
-  return { xyz: Float64Array.from(xyz), color };
+  return { xyz: Float64Array.from(xyz), ll: Float64Array.from(ll), hid: new Uint8Array(ll.length / 3), color };
 }
 function rebuildGhost() {
-  ghost.lines.route = buildGhostLine(ghost.src.route, '176,0,122');
+  ghost.lines.route = buildGhostLine(ghost.src.route, '200,0,140');
   ghost.lines.rec = buildGhostLine(ghost.src.rec, '21,101,192');
+  ghost.camKey = '';
   map.triggerRepaint();
+}
+/* Which points of a line can the camera not see? Walk from each point toward the camera and check whether the
+   terrain rises above the line of sight. Depends only on where the camera is, not on where it looks. */
+const HID_Z = 12; // elevation tile zoom for the check: about 35 m per pixel
+function computeHidden(line, cam) {
+  const ll = line.ll, hid = line.hid, n = hid.length;
+  const kx = RAD * EARTH_R * Math.cos(cam.lat * RAD), ky = RAD * EARTH_R;
+  for (let i = 0; i < n; i++) {
+    const lon = ll[i * 3], lat = ll[i * 3 + 1], e = ll[i * 3 + 2];
+    const d = Math.hypot((cam.lon - lon) * kx, (cam.lat - lat) * ky);
+    const steps = Math.max(6, Math.min(30, Math.round(d / 150)));
+    let h = 0;
+    for (let s = 1; s < steps; s++) {
+      const t = s / steps; // 0 at the point, 1 at the camera
+      if (t * d < 120 || (1 - t) * d < 200) continue; // the coarse grid is unreliable right next to either end
+      const g = demSample(lon + (cam.lon - lon) * t, lat + (cam.lat - lat) * t, HID_Z, 0);
+      if (g != null && g > e + (cam.alt - e) * t + 10) { h = 1; break; }
+    }
+    hid[i] = h;
+  }
 }
 function scheduleGhostRebuild() {
   clearTimeout(ghost.timer);
@@ -235,35 +273,45 @@ function drawGhost(matrix) {
   if (!(seeThrough && is3d)) return;
   const m = matrix.length ? matrix : (matrix.defaultProjectionData && matrix.defaultProjectionData.mainMatrix); // takes mercator 0..1 coordinates
   if (!m) return;
+  // refresh the hidden/visible flags when the camera has moved or more elevation data has arrived
+  const cl = map.transform.getCameraLngLat(), cam = { lon: cl.lng, lat: cl.lat, alt: map.transform.getCameraAltitude() };
+  const camKey = cam.lon.toFixed(4) + ',' + cam.lat.toFixed(4) + ',' + Math.round(cam.alt / 5) + ',' + dem.version;
+  if (camKey !== ghost.camKey) {
+    const now = performance.now();
+    if (now - (ghost.hidAt || 0) > 250) {
+      ghost.camKey = camKey; ghost.hidAt = now;
+      for (const line of Object.values(ghost.lines)) if (line) computeHidden(line, cam);
+    } else { clearTimeout(ghost.again); ghost.again = setTimeout(() => map.triggerRepaint(), 270); }
+  }
   const EPS = 1e-6;
   ctx.lineJoin = 'round'; ctx.lineCap = 'round';
   for (const line of Object.values(ghost.lines)) {
     if (!line) continue;
-    const a = line.xyz;
+    const a = line.xyz, hid = line.hid;
     ctx.beginPath();
-    let pen = false, px = 0, py = 0, pw = 0;
-    for (let i = 0; i < a.length; i += 3) {
-      const x = a[i], y = a[i + 1], z = a[i + 2];
-      const cx = m[0] * x + m[4] * y + m[8] * z + m[12];
-      const cy = m[1] * x + m[5] * y + m[9] * z + m[13];
+    let px = 0, py = 0, pok = false, pen = false;
+    for (let j = 0; j < hid.length; j++) {
+      const x = a[j * 3], y = a[j * 3 + 1], z = a[j * 3 + 2];
       const cw = m[3] * x + m[7] * y + m[11] * z + m[15];
-      if (i > 0 && (cw > EPS) !== (pw > EPS)) { // segment crosses the camera plane: cut it there
-        const t = (EPS - pw) / (cw - pw);
-        const ix = px + t * (cx - px), iy = py + t * (cy - py);
-        const sx = (ix / EPS * 0.5 + 0.5) * W, sy = (0.5 - iy / EPS * 0.5) * H;
-        if (pen) { ctx.lineTo(sx, sy); pen = false; } else { ctx.moveTo(sx, sy); pen = true; }
+      const ok = cw > EPS;
+      let sx = 0, sy = 0;
+      if (ok) {
+        sx = ((m[0] * x + m[4] * y + m[8] * z + m[12]) / cw * 0.5 + 0.5) * W;
+        sy = (0.5 - (m[1] * x + m[5] * y + m[9] * z + m[13]) / cw * 0.5) * H;
       }
-      if (cw > EPS) {
-        const sx = (cx / cw * 0.5 + 0.5) * W, sy = (0.5 - cy / cw * 0.5) * H;
-        if (pen) ctx.lineTo(sx, sy); else { ctx.moveTo(sx, sy); pen = true; }
+      // draw only the stretches the terrain hides; the map itself already shows the rest
+      if (j > 0 && ok && pok && (hid[j] || hid[j - 1])) {
+        if (!pen) ctx.moveTo(px, py);
+        ctx.lineTo(sx, sy); pen = true;
       } else pen = false;
-      px = cx; py = cy; pw = cw;
+      px = sx; py = sy; pok = ok;
     }
     ctx.setLineDash([]);
-    ctx.lineWidth = 6; ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.stroke();
-    ctx.setLineDash([2, 9]);
-    ctx.lineWidth = 4; ctx.strokeStyle = `rgba(${line.color},0.9)`; ctx.stroke();
+    ctx.lineWidth = 8; ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.stroke();
+    ctx.setLineDash([9, 8]);
+    ctx.lineWidth = 4.5; ctx.strokeStyle = `rgb(${line.color})`; ctx.stroke();
   }
+  ctx.setLineDash([]);
 }
 window._drawGhost = drawGhost;
 
@@ -431,7 +479,7 @@ function realTileZoom(centerZoom, dist2d, distZ, distCenter) {
   return centerZoom - 1 + Math.log2(distCenter / Math.max(Math.hypot(dist2d, distZ), distCenter / 8));
 }
 function setTileZoomFn(fn) {
-  for (const id of Object.keys(BASES).concat(['dem', 'route', 'rec'])) {
+  for (const id of Object.keys(BASES).concat(['dem', 'dem2', 'route', 'rec'])) {
     const s = map.getSource(id);
     if (s) s.calculateTileZoom = fn;
   }
@@ -895,7 +943,7 @@ $('b-see').addEventListener('click', () => {
   seeThrough = !seeThrough; store.set('seeThrough', seeThrough);
   if (seeThrough && !is3d) set3d(true);
   applySeeThrough(); rebuildGhost();
-  if (seeThrough) toast(route || rec.pts.length > 1 ? '透視：山形半透明，被山擋住的路徑以虛線顯示' : '透視已開啟。載入 GPX 路線後，可看到被山擋住的路段');
+  if (seeThrough) toast(route || rec.pts.length > 1 ? '透視：被山擋住的路段以粗虛線顯示' : '透視已開啟，但目前沒有路線。請先到「路線」選一條，才看得到被山擋住的路段。', 5000);
 });
 
 $('gpx-file').addEventListener('change', async (ev) => {
@@ -949,6 +997,12 @@ $('dl-clear').addEventListener('click', async () => {
   await caches.delete(TILE_CACHE); $('dl-status').textContent = '已刪除。'; showUsage();
 });
 
+$('shade').value = shadePref;
+$('shade').addEventListener('change', () => {
+  shadePref = $('shade').value; store.set('shade', shadePref);
+  map.setLayoutProperty('hills', 'visibility', shadePref === 'off' ? 'none' : 'visible');
+  if (shadePref !== 'off') map.setPaintProperty('hills', 'hillshade-exaggeration', SHADE[shadePref]);
+});
 document.querySelectorAll('input[name=base]').forEach((r) => {
   r.checked = r.value === basePref;
   r.addEventListener('change', () => { basePref = r.value; store.set('base', basePref); applyBase(); });
