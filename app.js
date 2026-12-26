@@ -351,10 +351,10 @@ function renderReal() {
   const now = performance.now();
   if (now - real.t < 50) return;
   real.t = now;
-  const pos = fix ? fix.p : real.anchor;
+  const pos = viewPos() || real.anchor;
   const g = terrainEle(pos[0], pos[1]);
   if (g != null) real.ground = real.ground == null ? g : real.ground + (g - real.ground) * 0.2;
-  const ground = real.ground != null ? real.ground : (fix && fix.alt != null ? fix.alt : 0);
+  const ground = real.ground != null ? real.ground : (!sim && fix && fix.alt != null ? fix.alt : 0);
   const brg = real.h != null ? real.h : map.getBearing();
   const pitch = Math.max(25, Math.min(140, real.p != null ? real.p : map.getPitch()));
   const key = [pos[0], pos[1], Math.round(ground), brg.toFixed(1), pitch.toFixed(1)].join();
@@ -366,7 +366,7 @@ function setRealView(on) {
   if (on === real.on) return;
   real.on = on;
   $('b-real').classList.toggle('on', on);
-  const pos = fix ? fix.p : map.getCenter().toArray();
+  const pos = viewPos() || map.getCenter().toArray();
   if (on) {
     if (!is3d) set3d(true, false);
     setFollow(0);
@@ -380,7 +380,8 @@ function setRealView(on) {
     meEl.style.visibility = 'hidden';
     if (real.h == null) map.jumpTo({ center: pos, bearing: startBearing, pitch: 85, zoom: 15 });
     renderReal();
-    if (!fix) toast('尚未定位，先從畫面中心示範。按「定位」取得位置後會改從你的位置看出去。', 5000);
+    if (sim) toast('從選定的地點看出去。轉動手機可環顧四周。', 4000);
+    else if (!fix) toast('尚未定位，先從畫面中心示範。可按「選點」指定地點，或按「定位」從你的位置看出去。', 5000);
     else setTimeout(() => { if (real.on && real.h == null) toast('收不到指南針，無法對準手機方位。可用兩指旋轉畫面。', 5000); }, 3000);
   } else {
     cancelAnimationFrame(real.raf);
@@ -396,23 +397,50 @@ function setRealView(on) {
 function birdseye() {
   setRealView(false);
   if (!is3d) set3d(true, false);
-  const c = fix ? fix.p : map.getCenter().toArray();
+  const c = viewPos() || map.getCenter().toArray();
   let brg = map.getBearing();
-  if (route && fix && route.last != null) { // look along the route ahead
+  if (sim) { /* picked place: keep the direction the map is facing */ }
+  else if (route && fix && route.last != null) { // look along the route ahead
     const target = route.done + 800;
     let j = route.last + 1;
     while (j < route.pts.length - 1 && route.cum[j] < target) j++;
     if (dist(c, route.pts[j]) > 30) brg = bearing(c, route.pts[j]);
   } else if (heading != null) brg = heading;
   // camera 800 m above you and 1 km behind, looking at a point 500 m ahead of you
-  const ground = terrainEle(c[0], c[1]) || (fix && fix.alt) || 0;
+  const ground = terrainEle(c[0], c[1]) || (!sim && fix && fix.alt) || 0;
   const camPos = destPoint(c, brg + 180, 1000), target = destPoint(c, brg, 500);
   const camAlt = Math.max(ground + 800, (terrainEle(camPos[0], camPos[1]) || 0) + 400);
   const o = map.calculateCameraOptionsFromTo(new maplibregl.LngLat(camPos[0], camPos[1]), camAlt,
     new maplibregl.LngLat(target[0], target[1]), terrainEle(target[0], target[1]) || ground);
   follow = 0; setFollow(0);
   map.easeTo({ center: o.center, elevation: o.elevation, zoom: o.zoom, pitch: Math.min(o.pitch, 80), bearing: o.bearing, duration: 1200 });
-  if (!fix) toast('尚未定位，先以畫面中心鳥瞰。按「定位」後可從目前位置鳥瞰。');
+  if (!sim && !fix) toast('尚未定位，先以畫面中心鳥瞰。可按「選點」指定地點，或按「定位」從目前位置鳥瞰。', 5000);
+}
+
+/* ---------- picked place: run bird's-eye / real view / see-through from any point on the map ---------- */
+let sim = null, picking = false;
+const simEl = document.createElement('div');
+simEl.className = 'sim';
+const simMarker = new maplibregl.Marker({ element: simEl });
+function viewPos() { return sim || (fix && fix.p) || null; }
+function renderPick() {
+  const b = $('b-pick');
+  b.textContent = picking ? '點地圖' : sim ? '清除' : '選點';
+  b.classList.toggle('on', picking || !!sim);
+  map.getCanvas().style.cursor = picking ? 'crosshair' : '';
+}
+function setSim(p) {
+  sim = p; picking = false;
+  if (p) {
+    simMarker.setLngLat(p).addTo(map);
+    real.ground = null; real.key = '';
+    const e = terrainEle(p[0], p[1]);
+    toast(`已選地點 ${p[1].toFixed(5)}°, ${p[0].toFixed(5)}°` + (e != null ? `，地形高度約 ${Math.round(e)} m` : '') + '。可按「鳥瞰」或「實景」。', 5000);
+  } else {
+    simMarker.remove();
+    if (real.on) setRealView(false);
+  }
+  renderPick();
 }
 
 /* ---------- GPX route + navigation ---------- */
@@ -438,13 +466,101 @@ function parseGpx(text) {
     wpts: read('wpt').slice(0, 200).map((p) => [+p.lon.toFixed(6), +p.lat.toFixed(6), p.name]),
   };
 }
-function setRoute(data, save) {
+/* GPX library, kept on the device in IndexedDB */
+const lib = {
+  p: null,
+  open() {
+    if (!this.p) {
+      this.p = new Promise((res, rej) => {
+        const r = indexedDB.open('hiking3d', 1);
+        r.onupgradeneeded = () => r.result.createObjectStore('routes', { keyPath: 'id' });
+        r.onsuccess = () => res(r.result);
+        r.onerror = () => rej(r.error);
+      });
+    }
+    return this.p;
+  },
+  async run(mode, fn) {
+    const d = await this.open();
+    return new Promise((res, rej) => {
+      const t = d.transaction('routes', mode);
+      const rq = fn(t.objectStore('routes'));
+      t.oncomplete = () => res(rq && rq.result);
+      t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
+    });
+  },
+  all() { return this.run('readonly', (s) => s.getAll()); },
+  put(r) { return this.run('readwrite', (s) => s.put(r)); },
+  del(id) { return this.run('readwrite', (s) => s.delete(id)); },
+};
+let library = []; // [{ id, name, pts, wpts, km, up, added }]
+async function loadLibrary() {
+  try { library = (await lib.all()).sort((a, b) => b.added - a.added); } catch (e) { /* keep what is in memory */ }
+  renderRouteList();
+}
+async function addToLibrary(data) {
+  const pts = data.pts;
+  let m = 0;
+  for (let i = 1; i < pts.length; i++) m += dist(pts[i - 1], pts[i]);
+  const hasEle = pts.filter((p) => p[2] != null).length > pts.length / 2;
+  const old = library.find((r) => r.name === data.name && r.pts.length === pts.length); // same file added again: replace it
+  const item = {
+    id: old ? old.id : Date.now() + '-' + Math.random().toString(36).slice(2, 7),
+    name: data.name || '路線', pts, wpts: data.wpts || [], added: Date.now(),
+    km: +(m / 1000).toFixed(1), up: hasEle ? Math.round(cumAscent(pts, 5)[pts.length - 1]) : null,
+  };
+  try { await lib.put(item); await loadLibrary(); }
+  catch (e) {
+    library = [item].concat(library.filter((r) => r.id !== item.id)); renderRouteList();
+    toast('這個瀏覽器無法保存路線（可能是私密瀏覽模式），關閉後需重新加入。', 6000);
+  }
+  return item;
+}
+function selectRoute(item) {
+  setRoute(item);
+  store.set('routeId', item.id);
+  fitRoute();
+}
+function renderRouteList() {
+  const box = $('route-list');
+  box.textContent = '';
+  if (!library.length) {
+    const p = document.createElement('p');
+    p.className = 'empty'; p.textContent = '還沒有路線。按下方「加入 GPX 檔」。';
+    box.appendChild(p);
+    return;
+  }
+  for (const r of library) {
+    const row = document.createElement('div');
+    row.className = 'item' + (route && route.id === r.id ? ' on' : '');
+    const pick = document.createElement('button');
+    pick.type = 'button'; pick.className = 'pick';
+    const b = document.createElement('b'); b.textContent = r.name;
+    const s = document.createElement('span');
+    s.textContent = `${r.km} km` + (r.up != null ? `｜爬升 ${r.up} m` : '') + (route && route.id === r.id ? '｜使用中' : '');
+    pick.append(b, s);
+    pick.addEventListener('click', () => { selectRoute(r); openSheet(''); });
+    const del = document.createElement('button');
+    del.type = 'button'; del.className = 'del'; del.textContent = '刪除';
+    del.addEventListener('click', async () => {
+      if (!confirm(`從列表刪除「${r.name}」？`)) return;
+      if (route && route.id === r.id) clearRoute(true);
+      library = library.filter((x) => x.id !== r.id);
+      try { await lib.del(r.id); } catch (e) { /* ignore */ }
+      renderRouteList();
+    });
+    row.append(pick, del);
+    box.appendChild(row);
+  }
+}
+
+function setRoute(data) {
   clearRoute(false);
   const pts = data.pts, n = pts.length;
   const cum = new Float64Array(n);
   for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + dist(pts[i - 1], pts[i]);
   route = {
-    name: data.name || '路線', pts, cum, asc: cumAscent(pts, 5), total: cum[n - 1],
+    id: data.id || null, name: data.name || '路線', pts, cum, asc: cumAscent(pts, 5), total: cum[n - 1],
     hasEle: pts.filter((p) => p[2] != null).length > n / 2, last: null, done: 0, wpts: data.wpts || [],
   };
   map.getSource('route').setData(lineFeature(pts));
@@ -454,7 +570,6 @@ function setRoute(data, save) {
     wptMarkers.push(new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([w[0], w[1]]).addTo(map));
   }
   ghost.src.route = pts; scheduleGhostRebuild();
-  if (save && !store.set('route', { name: route.name, pts, wpts: route.wpts })) toast('路線太大，無法保存到下次開啟');
   for (const id of ['route-fit', 'route-rev', 'route-clear', 'dl-route']) $(id).disabled = false;
   $('nav-row').hidden = false;
   map.resize();
@@ -466,7 +581,7 @@ function clearRoute(forget) {
   if (map.getSource('route')) map.getSource('route').setData(EMPTY);
   wptMarkers.forEach((m) => m.remove()); wptMarkers = [];
   ghost.src.route = null; scheduleGhostRebuild();
-  if (forget) store.del('route');
+  if (forget) store.del('routeId');
   for (const id of ['route-fit', 'route-rev', 'route-clear', 'dl-route']) $(id).disabled = true;
   $('nav-row').hidden = true; $('banner').hidden = true; $('stats').classList.remove('off');
   map.resize();
@@ -485,7 +600,8 @@ function fitRoute() {
 }
 function renderRouteInfo() {
   const info = $('route-info');
-  if (!route) { info.textContent = '尚未載入路線。'; $('profile').hidden = true; return; }
+  renderRouteList();
+  if (!route) { info.textContent = '尚未選擇路線。'; $('profile').hidden = true; return; }
   const up = route.asc[route.pts.length - 1];
   info.textContent = `${route.name}｜全長 ${(route.total / 1000).toFixed(1)} km` + (route.hasEle ? `｜總爬升 ${Math.round(up)} m` : '｜檔案沒有高度資料');
   drawProfile();
@@ -588,7 +704,7 @@ function renderRec(lineChanged) {
   $('r-time').textContent = Math.floor(sec / 3600) + ':' + String(Math.floor(sec % 3600 / 60)).padStart(2, '0');
   $('r-asc').textContent = n ? Math.round(cumAscent(rec.pts, 10)[n - 1]) : 0;
   $('rec-toggle').textContent = rec.on ? '暫停記錄' : (n ? '繼續記錄' : '開始記錄');
-  $('rec-export').disabled = n < 2; $('rec-clear').disabled = n === 0;
+  $('rec-export').disabled = n < 2; $('rec-save').disabled = n < 2; $('rec-clear').disabled = n === 0;
   $('tab-rec').classList.toggle('live', rec.on);
   $('tab-rec').textContent = rec.on ? '● 記錄中' : '記錄';
   if (lineChanged && map.getSource('rec')) {
@@ -678,11 +794,21 @@ function openSheet(name) {
 }
 document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('click', () => openSheet(b.dataset.sheet)));
 document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => openSheet('')));
-map.on('click', () => openSheet(''));
+map.on('click', (e) => {
+  if (picking) { setSim([+e.lngLat.lng.toFixed(6), +e.lngLat.lat.toFixed(6)]); return; }
+  openSheet('');
+});
+$('b-pick').addEventListener('click', () => {
+  ensureCompass();
+  if (picking) { picking = false; renderPick(); }
+  else if (sim) { setSim(null); toast('已清除選定地點，改回使用你的 GPS 位置。'); }
+  else { picking = true; openSheet(''); renderPick(); toast('請在地圖上點一下要模擬的地點', 4000); }
+});
 
 $('b-loc').addEventListener('click', () => {
   ensureCompass(); ensureAudio(); startGps();
   setRealView(false);
+  if (sim || picking) setSim(null);
   setFollow(follow === 1 ? 2 : 1);
   if (!fix) toast('定位中…');
 });
@@ -697,23 +823,36 @@ $('b-see').addEventListener('click', () => {
 });
 
 $('gpx-file').addEventListener('change', async (ev) => {
-  const f = ev.target.files[0];
+  const files = Array.from(ev.target.files);
   ev.target.value = '';
-  if (!f) return;
-  try {
-    const data = parseGpx(await f.text());
-    if (!data.name) data.name = f.name.replace(/\.gpx$/i, '');
-    setRoute(data, true);
-    fitRoute();
-  } catch (e) { toast('無法載入：' + e.message, 5000); }
+  let last = null, bad = 0;
+  for (const f of files) {
+    try {
+      const data = parseGpx(await f.text());
+      if (!data.name) data.name = f.name.replace(/\.gpx$/i, '');
+      last = await addToLibrary(data);
+    } catch (e) { bad++; if (files.length === 1) toast('無法載入：' + e.message, 5000); }
+  }
+  if (last) selectRoute(last);
+  if (bad && files.length > 1) toast(`${bad} 個檔案無法載入`, 5000);
 });
 $('route-fit').addEventListener('click', () => { fitRoute(); openSheet(''); });
 $('route-rev').addEventListener('click', () => {
   if (!route) return;
-  setRoute({ name: route.name, pts: route.pts.slice().reverse(), wpts: route.wpts }, true);
+  const data = { id: route.id, name: route.name, pts: route.pts.slice().reverse(), wpts: route.wpts };
+  const item = library.find((r) => r.id === route.id);
+  if (item) { item.pts = data.pts; lib.put(item).catch(() => {}); }
+  setRoute(data);
   toast('已反向');
 });
-$('route-clear').addEventListener('click', () => { if (confirm('移除目前的路線？')) clearRoute(true); });
+$('route-clear').addEventListener('click', () => clearRoute(true));
+$('rec-save').addEventListener('click', async () => {
+  if (rec.pts.length < 2) return;
+  const d = new Date(rec.pts[0][3]);
+  const name = `我的軌跡 ${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  await addToLibrary({ name, pts: rec.pts.map((p) => [p[0], p[1], p[2]]), wpts: [] });
+  toast('已存入「路線 → 我的路線」');
+});
 
 $('rec-toggle').addEventListener('click', () => {
   rec.on = !rec.on;
@@ -770,8 +909,15 @@ map.on('load', () => {
 
   set3d(is3d, false);
   applyBase();
-  const saved = store.get('route', null);
-  if (saved && saved.pts && saved.pts.length > 1) setRoute(saved, false);
+  (async () => {
+    const old = store.get('route', null); // route saved by the first version: move it into the library
+    if (old && old.pts && old.pts.length > 1) {
+      const r = await addToLibrary(old);
+      if (r.id) { store.set('routeId', r.id); store.del('route'); }
+    } else await loadLibrary();
+    const r = library.find((x) => x.id === store.get('routeId', null));
+    if (r) setRoute(r);
+  })();
   renderRec(true);
   if (rec.on) { startGps(); setFollow(1); setWake(true); }
   else if (navigator.permissions && navigator.permissions.query) {

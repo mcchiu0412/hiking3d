@@ -35,10 +35,10 @@ main { position: relative; flex: 1; min-height: 0; background: #dfe6dc; }
 
 #side {
   position: absolute; z-index: 4; right: calc(env(safe-area-inset-right) + 10px); top: 62px;
-  display: flex; flex-direction: column; gap: 10px;
+  display: flex; flex-direction: column; gap: 8px;
 }
 #side button {
-  width: 52px; height: 52px; border-radius: 50%; border: 0; font: inherit; font-weight: 700; font-size: 14px;
+  width: 48px; height: 48px; border-radius: 50%; border: 0; font: inherit; font-weight: 700; font-size: 14px;
   background: #fff; color: #1f6f54; box-shadow: 0 1px 6px rgba(0,0,0,.35);
 }
 #side button.on { background: #1f6f54; color: #fff; }
@@ -77,6 +77,21 @@ main { position: relative; flex: 1; min-height: 0; background: #dfe6dc; }
 .radio input { width: 20px; height: 20px; accent-color: #1f6f54; }
 progress { width: 100%; height: 10px; accent-color: #1f6f54; }
 #profile { width: 100%; height: 110px; display: block; margin: 6px 0; }
+
+.sheet h3 { margin: 14px 0 6px; font-size: 14px; color: #3d5248; }
+#route-list .item { display: flex; gap: 8px; align-items: stretch; margin-bottom: 6px; }
+#route-list .pick {
+  flex: 1; min-width: 0; min-height: 48px; text-align: left; padding: 6px 12px; font: inherit;
+  border: 1px solid #b9c6bf; border-radius: 10px; background: #fff; color: #16241d;
+}
+#route-list .pick b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#route-list .pick span { font-size: 12.5px; color: #5b6b63; }
+#route-list .item.on .pick { border-color: #1f6f54; background: #e6f2ec; box-shadow: inset 4px 0 0 #1f6f54; }
+#route-list .del { border: 1px solid #e3b1b1; border-radius: 10px; background: #fff; color: #c62828; font: inherit; padding: 0 12px; }
+#route-list .empty { color: #5b6b63; font-size: 13.5px; margin: 4px 0; }
+
+/* picked (simulated) viewpoint */
+.sim { width: 22px; height: 22px; border-radius: 50%; background: #ef6c00; border: 3px solid #fff; box-shadow: 0 0 5px rgba(0,0,0,.5); }
 
 /* own-position marker */
 .me { width: 26px; height: 26px; position: relative; }
