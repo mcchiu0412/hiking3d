@@ -49,6 +49,7 @@
     <p id="route-info">尚未選擇路線。</p>
     <canvas id="profile" hidden></canvas>
     <div class="btns">
+      <button class="btn primary" id="nav-toggle" type="button" disabled>開始導航</button>
       <button class="btn" id="route-fit" type="button" disabled>顯示全程</button>
       <button class="btn" id="route-rev" type="button" disabled>反向</button>
       <button class="btn" id="route-clear" type="button" disabled>取消選取</button>
@@ -58,7 +59,7 @@
     <div class="btns">
       <label class="btn primary">加入 GPX 檔<input id="gpx-file" type="file" multiple hidden></label>
     </div>
-    <p class="hint">加入過的 GPX 會保存在這支手機，下次直接從列表點選，不必重新載入。選擇路線後會顯示剩餘距離與爬升；離開路線超過 50 公尺會發出提醒。</p>
+    <p class="hint">加入過的 GPX 會保存在這支手機，下次直接從列表點選，不必重新載入。選擇路線只會把它畫在地圖上；按「開始導航」後才會顯示剩餘距離與爬升，離開路線超過 50 公尺會發出提醒，導航期間螢幕保持開啟。</p>
   </section>
 
   <section class="sheet" id="sheet-rec" hidden>

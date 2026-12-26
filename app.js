@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v8'; // shown on the map; raise it with every release
+const APP_VERSION = 'v9'; // shown on the map; raise it with every release
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -736,21 +736,51 @@ function setRoute(data) {
     wptMarkers.push(new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([w[0], w[1]]).addTo(map));
   }
   ghost.src.route = pts; scheduleGhostRebuild();
-  for (const id of ['route-fit', 'route-rev', 'route-clear', 'dl-route']) $(id).disabled = false;
-  $('nav-row').hidden = false;
-  map.resize();
+  for (const id of ['route-fit', 'route-rev', 'route-clear', 'dl-route', 'nav-toggle']) $(id).disabled = false;
+  renderNav();
   renderRouteInfo();
   updateNav();
 }
+/* Navigation is a separate step from choosing a route: a chosen route is only drawn on the map; remaining distance
+   and off-route warnings run between "start" and "end". */
+let navOn = store.get('navOn', false);
+function renderNav() {
+  const active = navOn && !!route;
+  $('nav-row').hidden = !active;
+  if (!active) { $('banner').hidden = true; $('stats').classList.remove('off'); }
+  $('nav-toggle').textContent = active ? '結束導航' : '開始導航';
+  $('nav-toggle').classList.toggle('danger', active); $('nav-toggle').classList.toggle('primary', !active);
+  const tab = document.querySelector('#tabs [data-sheet=route]');
+  tab.textContent = active ? '● 導航中' : '路線'; tab.classList.toggle('live', active);
+  map.resize();
+}
+function setNav(on) {
+  navOn = on && !!route; store.set('navOn', navOn);
+  offCount = 0; lastAlarm = 0;
+  if (route) { route.last = null; route.done = 0; }
+  renderNav();
+  setWake(rec.on || navOn);
+  if (navOn) {
+    startGps();
+    if (!follow && !real.on) setFollow(1);
+    updateNav();
+    if (fix) {
+      const d = nearestOnRoute(fix.p, 0, route.pts.length - 1).d;
+      toast(d > 2000 ? `導航已開始。你距離路線還有 ${(d / 1000).toFixed(1)} km，接近路線後才會開始偏離提醒。` : '導航已開始。離開路線超過 50 公尺會提醒。', 5000);
+    } else toast('導航已開始，等待定位中…');
+  }
+  if (!$('sheet-route').hidden) drawProfile();
+}
 function clearRoute(forget) {
   route = null; offCount = 0;
+  if (forget) { navOn = false; store.set('navOn', false); }
   if (map.getSource('route')) map.getSource('route').setData(EMPTY);
   wptMarkers.forEach((m) => m.remove()); wptMarkers = [];
   ghost.src.route = null; scheduleGhostRebuild();
   if (forget) store.del('routeId');
-  for (const id of ['route-fit', 'route-rev', 'route-clear', 'dl-route']) $(id).disabled = true;
-  $('nav-row').hidden = true; $('banner').hidden = true; $('stats').classList.remove('off');
-  map.resize();
+  for (const id of ['route-fit', 'route-rev', 'route-clear', 'dl-route', 'nav-toggle']) $(id).disabled = true;
+  renderNav();
+  if (forget) setWake(rec.on);
   renderRouteInfo();
 }
 function routeBounds(pad) {
@@ -786,7 +816,7 @@ function nearestOnRoute(p, i0, i1) {
   return best;
 }
 function updateNav() {
-  if (!route || !fix) return;
+  if (!route || !fix || !navOn) return;
   const n = route.pts.length;
   let b = null;
   if (route.last != null) { // look near the last position first, so out-and-back routes do not jump to the return leg
@@ -1012,6 +1042,11 @@ $('route-rev').addEventListener('click', () => {
   toast('已反向');
 });
 $('route-clear').addEventListener('click', () => clearRoute(true));
+$('nav-toggle').addEventListener('click', () => {
+  ensureCompass(); ensureAudio();
+  setNav(!navOn);
+  if (navOn) openSheet('');
+});
 $('rec-save').addEventListener('click', async () => {
   if (rec.pts.length < 2) return;
   const d = new Date(rec.pts[0][3]);
@@ -1023,12 +1058,12 @@ $('rec-save').addEventListener('click', async () => {
 $('rec-toggle').addEventListener('click', () => {
   rec.on = !rec.on;
   if (rec.on) { ensureCompass(); ensureAudio(); startGps(); if (!follow) setFollow(1); }
-  setWake(rec.on); saveRec(); renderRec(true);
+  setWake(rec.on || navOn); saveRec(); renderRec(true);
 });
 $('rec-export').addEventListener('click', exportRec);
 $('rec-clear').addEventListener('click', () => {
   if (!confirm('清除已記錄的軌跡？尚未匯出的資料會消失。')) return;
-  rec = { on: false, pts: [], dist: 0 }; setWake(false); saveRec(); renderRec(true);
+  rec = { on: false, pts: [], dist: 0 }; setWake(navOn); saveRec(); renderRec(true);
 });
 
 $('dl-view').addEventListener('click', () => { const b = map.getBounds(); download({ w: b.getWest(), e: b.getEast(), s: b.getSouth(), n: b.getNorth() }); });
@@ -1051,7 +1086,7 @@ document.querySelectorAll('input[name=base]').forEach((r) => {
 });
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') { if (rec.on) setWake(true); } else if (rec.pts.length) saveRec();
+  if (document.visibilityState === 'visible') { if (rec.on || navOn) setWake(true); } else if (rec.pts.length) saveRec();
 });
 window.addEventListener('pagehide', () => { if (rec.pts.length) saveRec(); });
 
@@ -1089,6 +1124,8 @@ map.on('load', () => {
     } else await loadLibrary();
     const r = library.find((x) => x.id === store.get('routeId', null));
     if (r) setRoute(r);
+    if (r && navOn) { startGps(); setFollow(1); setWake(true); } // navigation was running when the page was closed
+    else if (navOn) { navOn = false; store.set('navOn', false); }
   })();
   renderRec(true);
   if (rec.on) { startGps(); setFollow(1); setWake(true); }
