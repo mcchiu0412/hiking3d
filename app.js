@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v11'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v12'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -791,9 +791,50 @@ function routeBounds(pad) {
 function fitRoute() {
   if (!route) return;
   const b = routeBounds(0);
+  setRealView(false); // real view owns the camera; an overview needs the normal map
   setFollow(0);
-  map.fitBounds([[b.w, b.s], [b.e, b.n]], { padding: 50, duration: 1000, maxZoom: 16 });
+  // Turn the map so the start is at the bottom and the route runs up the screen: face from the start toward the
+  // point of the route farthest from it (for a loop that is the far side of the loop).
+  const start = route.pts[0];
+  let far = start, farD = 0;
+  const step = Math.max(1, Math.floor(route.pts.length / 500));
+  for (let i = 0; i < route.pts.length; i += step) { const d = dist(start, route.pts[i]); if (d > farD) { farD = d; far = route.pts[i]; } }
+  const brg = farD > 20 ? bearing(start, far) : 0;
+  // Size of the route in that turned frame (u = to the right, v = up the screen), in metres from the start.
+  const br = brg * RAD, kx = RAD * EARTH_R * Math.cos(start[1] * RAD), ky = RAD * EARTH_R;
+  let u0 = 0, u1 = 0, v0 = 0, v1 = 0;
+  for (let i = 0; i < route.pts.length; i += step) {
+    const x = (route.pts[i][0] - start[0]) * kx, y = (route.pts[i][1] - start[1]) * ky;
+    const u = x * Math.cos(br) - y * Math.sin(br), v = x * Math.sin(br) + y * Math.cos(br);
+    if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v;
+  }
+  const pitch = is3d ? 30 : 0, box = map.getContainer();
+  const wPx = Math.max(120, box.clientWidth - 130), hPx = Math.max(120, box.clientHeight - 200); // room for the buttons and for relief
+  // tilting squeezes the up-screen direction by about cos(pitch)
+  const mpp = Math.max((u1 - u0) / wPx, (v1 - v0) * Math.cos(pitch * RAD) / hPx, 0.5);
+  const uc = (u0 + u1) / 2, vc = (v0 + v1) / 2;
+  const cx = uc * Math.cos(br) + vc * Math.sin(br), cy = -uc * Math.sin(br) + vc * Math.cos(br);
+  const center = [start[0] + cx / kx, start[1] + cy / ky];
+  const zoom = Math.min(16, Math.log2(40075016.686 * Math.cos(center[1] * RAD) / (512 * mpp)));
+  const cam = { center, zoom, bearing: brg, pitch };
+  const seq = ++fitSeq;
+  map.easeTo(Object.assign({ duration: 1000 }, cam));
+  // When the terrain under the new centre arrives after the move, MapLibre keeps the camera where it is and slides
+  // the centre instead, which throws the framing off by kilometres in the mountains. Set the view again once the
+  // terrain is there, unless the user has taken over in the meantime.
+  const again = () => {
+    if (seq !== fitSeq || real.on || follow) return;
+    let g = terrainEle(center[0], center[1]);
+    if (g == null) g = demSample(center[0], center[1], DEM_MAXZ, 0);
+    if (g == null || !is3d) { map.jumpTo(cam); return; }
+    map.setCenterClampedToGround(false); // place the centre at its true height ourselves, so nothing slides
+    map.jumpTo(Object.assign({ elevation: g }, cam));
+    map.setCenterClampedToGround(true);
+  };
+  setTimeout(() => map.once('idle', () => { again(); setTimeout(again, 1500); }), 1100);
 }
+let fitSeq = 0;
+map.on('movestart', (e) => { if (e.originalEvent) fitSeq++; }); // a touch or mouse gesture cancels the re-framing
 function renderRouteInfo() {
   const info = $('route-info');
   renderRouteList();
