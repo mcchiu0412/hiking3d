@@ -1,5 +1,5 @@
 // Service worker: app shell + map tiles, so the app works without signal.
-const SHELL = 'shell-v2';
+const SHELL = 'shell-v3';
 const TILES = 'tiles-v1'; // must match TILE_CACHE in app.js
 const SHELL_FILES = [
   './', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
@@ -46,18 +46,27 @@ self.addEventListener('fetch', (e) => {
   }
 
   if (url.origin === self.location.origin) {
-    // App files: newest from the network when there is one (4 s limit), otherwise the saved copy.
     e.respondWith((async () => {
       const cache = await caches.open(SHELL);
+      const key = url.origin + url.pathname; // saved without the ?v=… part, so there is one copy per file
+      // The map library and icons never change: saved copy first.
+      if (/\/(vendor|icons)\//.test(url.pathname)) {
+        const hit = await cache.match(key);
+        if (hit) return hit;
+      }
+      // Everything else: newest from the network when there is one (4 s limit), otherwise the saved copy.
+      // The host's CDN keeps a file for up to 10 minutes, so the page itself is asked for with a throwaway
+      // query; it then names app.js and style.css with their version, which the CDN treats as new files.
+      const isPage = req.mode === 'navigate' || url.pathname.endsWith('/') || url.pathname.endsWith('/index.html');
       try {
         const res = await Promise.race([
-          fetch(req, { cache: 'no-cache' }),
+          fetch(isPage ? key + '?_=' + Date.now() : req.url, { cache: 'no-store' }),
           new Promise((_, reject) => setTimeout(() => reject(new Error('slow')), 4000)),
         ]);
-        if (res.ok) cache.put(req, res.clone()).catch(() => {});
+        if (res.ok) cache.put(key, res.clone()).catch(() => {});
         return res;
       } catch (err) {
-        return (await cache.match(req, { ignoreSearch: true })) || Response.error();
+        return (await cache.match(key)) || Response.error();
       }
     })());
   }
