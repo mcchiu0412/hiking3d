@@ -1,0 +1,785 @@
+'use strict';
+/* 登山 3D 導航 — MapLibre GL JS, no build step. */
+
+const $ = (id) => document.getElementById(id);
+const RAD = Math.PI / 180;
+const EARTH_R = 6371008.8;
+const TILE_CACHE = 'tiles-v1'; // must match TILES in sw.js
+const OFF_ROUTE_M = 50;
+const TW = { w: 119.3, e: 122.1, s: 21.8, n: 25.4 };
+
+const BASES = {
+  rudy: {
+    name: '台灣・魯地圖',
+    url: 'https://tile.happyman.idv.tw/map/moi_osm/{z}/{x}/{y}.png',
+    maxzoom: 18,
+    attr: '© <a href="https://rudy.basecamp.tw/taiwan_topo.html" target="_blank">魯地圖</a>、OpenStreetMap、內政部',
+  },
+  photo: {
+    name: '台灣・正射影像',
+    url: 'https://wmts.nlsc.gov.tw/wmts/PHOTO2/default/GoogleMapsCompatible/{z}/{y}/{x}',
+    maxzoom: 19,
+    attr: '© 內政部國土測繪中心',
+  },
+  topo: {
+    name: '全球・OpenTopoMap',
+    url: 'https://a.tile.opentopomap.org/{z}/{x}/{y}.png',
+    maxzoom: 17,
+    attr: '© <a href="https://opentopomap.org" target="_blank">OpenTopoMap</a> (CC-BY-SA)、OpenStreetMap',
+  },
+};
+const DEM_URL = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
+const DEM_MAXZ = 13;
+
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } },
+  del(k) { try { localStorage.removeItem(k); } catch (e) { /* ignore */ } },
+};
+
+/* ---------- small helpers ---------- */
+function dist(a, b) { // metres between [lon,lat] points
+  const dLat = (b[1] - a[1]) * RAD, dLon = (b[0] - a[0]) * RAD;
+  const s = Math.sin(dLat / 2) ** 2 + Math.cos(a[1] * RAD) * Math.cos(b[1] * RAD) * Math.sin(dLon / 2) ** 2;
+  return 2 * EARTH_R * Math.asin(Math.min(1, Math.sqrt(s)));
+}
+function bearing(a, b) {
+  const y = Math.sin((b[0] - a[0]) * RAD) * Math.cos(b[1] * RAD);
+  const x = Math.cos(a[1] * RAD) * Math.sin(b[1] * RAD) - Math.sin(a[1] * RAD) * Math.cos(b[1] * RAD) * Math.cos((b[0] - a[0]) * RAD);
+  return (Math.atan2(y, x) / RAD + 360) % 360;
+}
+function destPoint(p, brgDeg, d) { // point d metres from p in direction brgDeg
+  const b = brgDeg * RAD;
+  return [p[0] + d * Math.sin(b) / (EARTH_R * Math.cos(p[1] * RAD)) / RAD, p[1] + d * Math.cos(b) / EARTH_R / RAD];
+}
+function cumAscent(pts, thr) { // cumulative climb with hysteresis, ignores noise below thr metres
+  const out = new Float64Array(pts.length);
+  let ref = null, acc = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const e = pts[i][2];
+    if (e != null && isFinite(e)) {
+      if (ref == null) ref = e;
+      else if (e - ref >= thr) { acc += e - ref; ref = e; }
+      else if (ref - e >= thr) ref = e;
+    }
+    out[i] = acc;
+  }
+  return out;
+}
+function inTaiwan(lon, lat) { return lon >= TW.w && lon <= TW.e && lat >= TW.s && lat <= TW.n; }
+function lineFeature(pts) {
+  return { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: pts.map((p) => [p[0], p[1]]) } };
+}
+const EMPTY = { type: 'FeatureCollection', features: [] };
+function escXml(s) { return String(s).replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[c])); }
+
+let toastTimer = 0;
+function toast(msg, ms = 3500) {
+  const t = $('toast');
+  t.textContent = msg; t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, ms);
+}
+
+/* ---------- map ---------- */
+const style = {
+  version: 8,
+  sources: {
+    dem: { type: 'raster-dem', tiles: [DEM_URL], tileSize: 256, maxzoom: DEM_MAXZ, encoding: 'terrarium', attribution: '地形：AWS Terrain Tiles' },
+  },
+  layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#dfe6dc' } }],
+  sky: {
+    'sky-color': '#7fb0e6', 'horizon-color': '#e4edf5', 'fog-color': '#e4edf5',
+    'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.5, 'fog-ground-blend': 0.2, 'atmosphere-blend': 0,
+  },
+};
+for (const [id, b] of Object.entries(BASES)) {
+  style.sources[id] = { type: 'raster', tiles: [b.url], tileSize: 256, maxzoom: b.maxzoom, attribution: b.attr };
+  style.layers.push({ id, type: 'raster', source: id, layout: { visibility: 'none' } });
+}
+
+const view = store.get('view', { c: [120.957, 23.47], z: 12.5, b: 0 });
+const map = new maplibregl.Map({
+  container: 'map', style, center: view.c, zoom: view.z, bearing: view.b, pitch: 60,
+  maxPitch: 85, attributionControl: false, maxTileCacheSize: 300,
+});
+window._map = map;
+map.addControl(new maplibregl.NavigationControl({ showZoom: false, visualizePitch: true }), 'top-right');
+map.addControl(new maplibregl.ScaleControl({ maxWidth: 110, unit: 'metric' }), 'bottom-left');
+map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right');
+map.on('error', () => { /* missing tiles while offline are expected */ });
+
+let is3d = store.get('is3d', true);
+let basePref = store.get('base', 'auto');
+let activeBase = null;
+let seeThrough = store.get('seeThrough', false);
+
+function resolveBase() {
+  if (basePref !== 'auto') return basePref;
+  const c = map.getCenter();
+  return inTaiwan(c.lng, c.lat) ? 'rudy' : 'topo';
+}
+function applyBase() {
+  const want = resolveBase();
+  if (want !== activeBase) {
+    activeBase = want;
+    for (const id of Object.keys(BASES)) map.setLayoutProperty(id, 'visibility', id === want ? 'visible' : 'none');
+    $('base-now').textContent = '目前使用：' + BASES[want].name;
+  }
+  applySeeThrough();
+}
+function applySeeThrough() {
+  const on = seeThrough && is3d;
+  for (const id of Object.keys(BASES)) map.setPaintProperty(id, 'raster-opacity', on ? 0.55 : 1);
+  $('b-see').classList.toggle('on', seeThrough);
+  map.triggerRepaint();
+}
+function set3d(on, animate = true) {
+  is3d = on; store.set('is3d', on);
+  map.setTerrain(on ? { source: 'dem', exaggeration: 1 } : null);
+  if (animate) map.easeTo({ pitch: on ? 60 : 0, duration: 600 });
+  $('b-3d').classList.toggle('on', on);
+  applySeeThrough();
+  scheduleGhostRebuild();
+}
+
+/* ---------- see-through overlay: draws routes on top of the terrain so parts hidden behind a ridge stay visible ---------- */
+const ghost = { canvas: null, ctx: null, lines: {}, src: {}, timer: 0 };
+function terrainEle(lon, lat) {
+  try {
+    const e = map.queryTerrainElevation([lon, lat]); // absolute metres in MapLibre 5; 0 where the tile is not loaded yet
+    return e != null && isFinite(e) && e !== 0 ? e : null;
+  } catch (err) { return null; }
+}
+function buildGhostLine(pts, color) {
+  if (!pts || pts.length < 2) return null;
+  const step = Math.max(1, Math.ceil(pts.length / 4000));
+  const xyz = [];
+  for (let i = 0; i < pts.length; i += step) {
+    const p = pts[i];
+    let e = terrainEle(p[0], p[1]);
+    if (e == null) e = (p[2] != null && isFinite(p[2])) ? p[2] : 0;
+    const m = maplibregl.MercatorCoordinate.fromLngLat([p[0], p[1]], e + 2);
+    xyz.push(m.x, m.y, m.z);
+  }
+  return { xyz: Float64Array.from(xyz), color };
+}
+function rebuildGhost() {
+  ghost.lines.route = buildGhostLine(ghost.src.route, '176,0,122');
+  ghost.lines.rec = buildGhostLine(ghost.src.rec, '21,101,192');
+  map.triggerRepaint();
+}
+function scheduleGhostRebuild() {
+  clearTimeout(ghost.timer);
+  ghost.timer = setTimeout(rebuildGhost, 400);
+}
+function drawGhost(matrix) {
+  const cv = ghost.canvas, ctx = ghost.ctx;
+  const box = map.getContainer();
+  const W = box.clientWidth, H = box.clientHeight, dpr = Math.min(window.devicePixelRatio || 1, 2);
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) {
+    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  if (!(seeThrough && is3d)) return;
+  const m = matrix.length ? matrix : (matrix.defaultProjectionData && matrix.defaultProjectionData.mainMatrix); // takes mercator 0..1 coordinates
+  if (!m) return;
+  const EPS = 1e-6;
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  for (const line of Object.values(ghost.lines)) {
+    if (!line) continue;
+    const a = line.xyz;
+    ctx.beginPath();
+    let pen = false, px = 0, py = 0, pw = 0;
+    for (let i = 0; i < a.length; i += 3) {
+      const x = a[i], y = a[i + 1], z = a[i + 2];
+      const cx = m[0] * x + m[4] * y + m[8] * z + m[12];
+      const cy = m[1] * x + m[5] * y + m[9] * z + m[13];
+      const cw = m[3] * x + m[7] * y + m[11] * z + m[15];
+      if (i > 0 && (cw > EPS) !== (pw > EPS)) { // segment crosses the camera plane: cut it there
+        const t = (EPS - pw) / (cw - pw);
+        const ix = px + t * (cx - px), iy = py + t * (cy - py);
+        const sx = (ix / EPS * 0.5 + 0.5) * W, sy = (0.5 - iy / EPS * 0.5) * H;
+        if (pen) { ctx.lineTo(sx, sy); pen = false; } else { ctx.moveTo(sx, sy); pen = true; }
+      }
+      if (cw > EPS) {
+        const sx = (cx / cw * 0.5 + 0.5) * W, sy = (0.5 - cy / cw * 0.5) * H;
+        if (pen) ctx.lineTo(sx, sy); else { ctx.moveTo(sx, sy); pen = true; }
+      } else pen = false;
+      px = cx; py = cy; pw = cw;
+    }
+    ctx.setLineDash([]);
+    ctx.lineWidth = 6; ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.stroke();
+    ctx.setLineDash([2, 9]);
+    ctx.lineWidth = 4; ctx.strokeStyle = `rgba(${line.color},0.9)`; ctx.stroke();
+  }
+}
+window._drawGhost = drawGhost;
+
+/* ---------- position, compass, follow ---------- */
+let fix = null;          // { p:[lon,lat], alt, acc, spd, t }
+let heading = null;      // compass heading in degrees, null if unknown
+let follow = 0;          // 0 off, 1 keep centred, 2 centred + map turned to heading
+let watchId = null, firstFix = true, lastBearingAt = 0;
+
+const meEl = document.createElement('div');
+meEl.className = 'me';
+meEl.innerHTML = '<div class="cone"></div><div class="dot"></div>';
+const meMarker = new maplibregl.Marker({ element: meEl, rotationAlignment: 'map', pitchAlignment: 'map' });
+
+function setFollow(mode) {
+  const was = follow;
+  follow = mode;
+  const b = $('b-loc');
+  b.textContent = mode === 2 ? '朝前' : mode === 1 ? '跟隨' : '定位';
+  b.classList.toggle('on', mode > 0);
+  if (fix && mode > 0) {
+    const o = { center: fix.p, duration: 600 };
+    if (mode === 2 && heading != null) o.bearing = heading;
+    if (mode === 1 && was === 2) o.bearing = 0;
+    if (map.getZoom() < 13) o.zoom = 15;
+    map.easeTo(o);
+  }
+}
+map.on('dragstart', () => { if (follow) setFollow(0); });
+
+function startGps() {
+  if (watchId != null) return;
+  if (!('geolocation' in navigator)) { toast('這個瀏覽器不支援定位'); return; }
+  watchId = navigator.geolocation.watchPosition(onFix, onGpsError, { enableHighAccuracy: true, maximumAge: 1000, timeout: 30000 });
+}
+function onGpsError(err) {
+  if (err.code === 1) {
+    toast('定位權限被拒絕。請到瀏覽器設定允許本網站使用位置。', 6000);
+    navigator.geolocation.clearWatch(watchId); watchId = null; setFollow(0);
+  } else if (!fix) toast('還收不到 GPS 訊號，請到空曠處稍候…');
+}
+function onFix(pos) {
+  const c = pos.coords;
+  fix = { p: [c.longitude, c.latitude], alt: c.altitude, acc: c.accuracy, spd: c.speed, t: pos.timestamp };
+  meMarker.setLngLat(fix.p);
+  if (firstFix) { meMarker.addTo(map); }
+  if (heading == null && c.heading != null && !isNaN(c.heading) && c.speed > 0.5) {
+    meEl.classList.add('has-heading'); meMarker.setRotation(c.heading);
+  }
+  $('s-alt').textContent = c.altitude != null ? Math.round(c.altitude) : '–';
+  $('s-spd').textContent = c.speed != null && !isNaN(c.speed) ? (c.speed * 3.6).toFixed(1) : '–';
+  $('s-acc').textContent = Math.round(c.accuracy);
+  $('coords').textContent = `${c.latitude.toFixed(5)}°, ${c.longitude.toFixed(5)}°（WGS84）`;
+
+  if (firstFix) {
+    firstFix = false;
+    if (follow) map.flyTo({ center: fix.p, zoom: Math.max(map.getZoom(), 15), duration: 1200 });
+  } else if (follow) {
+    const o = { center: fix.p, duration: 800, easing: (t) => t };
+    if (follow === 2 && heading != null) o.bearing = heading;
+    map.easeTo(o);
+  }
+  recordPoint();
+  updateNav();
+}
+
+function onOrientation(e) {
+  let h = null;
+  const so = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
+  // angle between the phone's back camera and straight down: 0 = lying flat, 90 = held upright, >90 = pointing up
+  let tilt = null;
+  if (e.beta != null && e.gamma != null) tilt = Math.acos(Math.max(-1, Math.min(1, Math.cos(e.beta * RAD) * Math.cos(e.gamma * RAD)))) / RAD;
+  if (typeof e.webkitCompassHeading === 'number' && !isNaN(e.webkitCompassHeading)) h = e.webkitCompassHeading + so; // iOS
+  else if (e.absolute && e.alpha != null) {                                                                         // Android
+    if (tilt != null && tilt > 50) { // held up: use the direction the back camera points
+      const a = e.alpha * RAD, b = e.beta * RAD, g = e.gamma * RAD;
+      const vx = -Math.cos(a) * Math.sin(g) - Math.sin(a) * Math.sin(b) * Math.cos(g);
+      const vy = -Math.sin(a) * Math.sin(g) + Math.cos(a) * Math.sin(b) * Math.cos(g);
+      h = Math.atan2(vx, vy) / RAD;
+    } else h = 360 - e.alpha + so;                                                                                  // lying flat: top edge of the phone
+  }
+  if (h == null) return;
+  h = (h % 360 + 360) % 360;
+  heading = h;
+  if (tilt != null) {
+    real.h = real.h == null ? h : (real.h + (((h - real.h + 540) % 360) - 180) * 0.2 + 360) % 360;
+    real.p = real.p == null ? tilt : real.p + (tilt - real.p) * 0.2;
+  }
+  meEl.classList.add('has-heading');
+  meMarker.setRotation(h);
+  if (follow === 2 && fix) {
+    const now = Date.now();
+    const d = Math.abs(((h - map.getBearing() + 540) % 360) - 180);
+    if (now - lastBearingAt > 350 && d > 4) { lastBearingAt = now; map.easeTo({ bearing: h, center: fix.p, duration: 300, easing: (t) => t }); }
+  }
+}
+let compassAsked = false;
+function ensureCompass() { // must be called from a tap: iOS only grants the compass after a user gesture
+  if (compassAsked) return;
+  compassAsked = true;
+  const listen = () => {
+    window.addEventListener('deviceorientationabsolute', onOrientation);
+    window.addEventListener('deviceorientation', onOrientation);
+  };
+  const D = window.DeviceOrientationEvent;
+  if (D && typeof D.requestPermission === 'function') {
+    D.requestPermission().then((r) => { if (r === 'granted') listen(); }).catch(() => {});
+  } else if (D) listen();
+}
+
+let audioCtx = null;
+function ensureAudio() {
+  try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === 'suspended') audioCtx.resume(); } catch (e) { /* no audio */ }
+}
+function alarm() {
+  if (navigator.vibrate) navigator.vibrate([300, 150, 300]);
+  if (!audioCtx) return;
+  try {
+    for (let k = 0; k < 2; k++) {
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.frequency.value = 880; g.gain.value = 0.25;
+      o.connect(g); g.connect(audioCtx.destination);
+      o.start(audioCtx.currentTime + k * 0.4); o.stop(audioCtx.currentTime + k * 0.4 + 0.25);
+    }
+  } catch (e) { /* ignore */ }
+}
+
+/* ---------- real view: camera at your own position, looking where the phone points ---------- */
+const real = { on: false, h: null, p: null, raf: 0, t: 0, ground: null, anchor: null, key: '' };
+const EYE_HEIGHT = 15;   // metres above the terrain model, so its coarse grid does not block the view
+const DEFAULT_FOV = 36.87, REAL_FOV = 55;
+function renderReal() {
+  if (!real.on) return;
+  real.raf = requestAnimationFrame(renderReal);
+  const now = performance.now();
+  if (now - real.t < 50) return;
+  real.t = now;
+  const pos = fix ? fix.p : real.anchor;
+  const g = terrainEle(pos[0], pos[1]);
+  if (g != null) real.ground = real.ground == null ? g : real.ground + (g - real.ground) * 0.2;
+  const ground = real.ground != null ? real.ground : (fix && fix.alt != null ? fix.alt : 0);
+  const brg = real.h != null ? real.h : map.getBearing();
+  const pitch = Math.max(25, Math.min(140, real.p != null ? real.p : map.getPitch()));
+  const key = [pos[0], pos[1], Math.round(ground), brg.toFixed(1), pitch.toFixed(1)].join();
+  if (key === real.key) return;
+  real.key = key;
+  map.jumpTo(map.calculateCameraOptionsFromCameraLngLatAltRotation(new maplibregl.LngLat(pos[0], pos[1]), ground + EYE_HEIGHT, brg, pitch, 0));
+}
+function setRealView(on) {
+  if (on === real.on) return;
+  real.on = on;
+  $('b-real').classList.toggle('on', on);
+  const pos = fix ? fix.p : map.getCenter().toArray();
+  if (on) {
+    if (!is3d) set3d(true, false);
+    setFollow(0);
+    real.anchor = pos; real.ground = null; real.key = '';
+    const startBearing = map.getBearing();
+    map.stop();
+    map.setMaxPitch(150);
+    map.setCenterClampedToGround(false);
+    map.setVerticalFieldOfView(REAL_FOV);
+    map.dragPan.disable();
+    meEl.style.visibility = 'hidden';
+    if (real.h == null) map.jumpTo({ center: pos, bearing: startBearing, pitch: 85, zoom: 15 });
+    renderReal();
+    if (!fix) toast('尚未定位，先從畫面中心示範。按「定位」取得位置後會改從你的位置看出去。', 5000);
+    else setTimeout(() => { if (real.on && real.h == null) toast('收不到指南針，無法對準手機方位。可用兩指旋轉畫面。', 5000); }, 3000);
+  } else {
+    cancelAnimationFrame(real.raf);
+    map.setCenterClampedToGround(true);
+    map.setVerticalFieldOfView(DEFAULT_FOV);
+    map.jumpTo({ center: pos, pitch: 60, zoom: 15, bearing: map.getBearing() });
+    map.setMaxPitch(85);
+    map.dragPan.enable();
+    meEl.style.visibility = '';
+  }
+}
+
+function birdseye() {
+  setRealView(false);
+  if (!is3d) set3d(true, false);
+  const c = fix ? fix.p : map.getCenter().toArray();
+  let brg = map.getBearing();
+  if (route && fix && route.last != null) { // look along the route ahead
+    const target = route.done + 800;
+    let j = route.last + 1;
+    while (j < route.pts.length - 1 && route.cum[j] < target) j++;
+    if (dist(c, route.pts[j]) > 30) brg = bearing(c, route.pts[j]);
+  } else if (heading != null) brg = heading;
+  // camera 800 m above you and 1 km behind, looking at a point 500 m ahead of you
+  const ground = terrainEle(c[0], c[1]) || (fix && fix.alt) || 0;
+  const camPos = destPoint(c, brg + 180, 1000), target = destPoint(c, brg, 500);
+  const camAlt = Math.max(ground + 800, (terrainEle(camPos[0], camPos[1]) || 0) + 400);
+  const o = map.calculateCameraOptionsFromTo(new maplibregl.LngLat(camPos[0], camPos[1]), camAlt,
+    new maplibregl.LngLat(target[0], target[1]), terrainEle(target[0], target[1]) || ground);
+  follow = 0; setFollow(0);
+  map.easeTo({ center: o.center, elevation: o.elevation, zoom: o.zoom, pitch: Math.min(o.pitch, 80), bearing: o.bearing, duration: 1200 });
+  if (!fix) toast('尚未定位，先以畫面中心鳥瞰。按「定位」後可從目前位置鳥瞰。');
+}
+
+/* ---------- GPX route + navigation ---------- */
+let route = null; // { name, pts:[[lon,lat,ele]], cum, asc, total, hasEle, last, done, wpts }
+let wptMarkers = [];
+let offCount = 0, lastAlarm = 0;
+
+function parseGpx(text) {
+  const doc = new DOMParser().parseFromString(text, 'application/xml');
+  if (doc.getElementsByTagName('parsererror').length) throw new Error('不是有效的 GPX 檔');
+  const read = (tag) => Array.from(doc.getElementsByTagName(tag)).map((n) => {
+    const eleN = n.getElementsByTagName('ele')[0], nameN = n.getElementsByTagName('name')[0];
+    const ele = eleN ? parseFloat(eleN.textContent) : NaN;
+    return { lon: parseFloat(n.getAttribute('lon')), lat: parseFloat(n.getAttribute('lat')), ele: isFinite(ele) ? ele : null, name: nameN ? nameN.textContent.trim() : '' };
+  }).filter((p) => isFinite(p.lon) && isFinite(p.lat));
+  let trk = read('trkpt');
+  if (trk.length < 2) trk = read('rtept');
+  if (trk.length < 2) throw new Error('GPX 檔裡沒有軌跡或路線');
+  const nameN = doc.querySelector('trk > name, rte > name, metadata > name');
+  return {
+    name: nameN ? nameN.textContent.trim() : '',
+    pts: trk.map((p) => [+p.lon.toFixed(6), +p.lat.toFixed(6), p.ele == null ? null : +p.ele.toFixed(1)]),
+    wpts: read('wpt').slice(0, 200).map((p) => [+p.lon.toFixed(6), +p.lat.toFixed(6), p.name]),
+  };
+}
+function setRoute(data, save) {
+  clearRoute(false);
+  const pts = data.pts, n = pts.length;
+  const cum = new Float64Array(n);
+  for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + dist(pts[i - 1], pts[i]);
+  route = {
+    name: data.name || '路線', pts, cum, asc: cumAscent(pts, 5), total: cum[n - 1],
+    hasEle: pts.filter((p) => p[2] != null).length > n / 2, last: null, done: 0, wpts: data.wpts || [],
+  };
+  map.getSource('route').setData(lineFeature(pts));
+  for (const w of route.wpts) {
+    const el = document.createElement('div');
+    el.className = 'wpt'; el.textContent = w[2] || '•';
+    wptMarkers.push(new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([w[0], w[1]]).addTo(map));
+  }
+  ghost.src.route = pts; scheduleGhostRebuild();
+  if (save && !store.set('route', { name: route.name, pts, wpts: route.wpts })) toast('路線太大，無法保存到下次開啟');
+  for (const id of ['route-fit', 'route-rev', 'route-clear', 'dl-route']) $(id).disabled = false;
+  $('nav-row').hidden = false;
+  map.resize();
+  renderRouteInfo();
+  updateNav();
+}
+function clearRoute(forget) {
+  route = null; offCount = 0;
+  if (map.getSource('route')) map.getSource('route').setData(EMPTY);
+  wptMarkers.forEach((m) => m.remove()); wptMarkers = [];
+  ghost.src.route = null; scheduleGhostRebuild();
+  if (forget) store.del('route');
+  for (const id of ['route-fit', 'route-rev', 'route-clear', 'dl-route']) $(id).disabled = true;
+  $('nav-row').hidden = true; $('banner').hidden = true; $('stats').classList.remove('off');
+  map.resize();
+  renderRouteInfo();
+}
+function routeBounds(pad) {
+  let w = 180, e = -180, s = 90, n = -90;
+  for (const p of route.pts) { if (p[0] < w) w = p[0]; if (p[0] > e) e = p[0]; if (p[1] < s) s = p[1]; if (p[1] > n) n = p[1]; }
+  return { w: w - pad, e: e + pad, s: s - pad, n: n + pad };
+}
+function fitRoute() {
+  if (!route) return;
+  const b = routeBounds(0);
+  setFollow(0);
+  map.fitBounds([[b.w, b.s], [b.e, b.n]], { padding: 50, duration: 1000, maxZoom: 16 });
+}
+function renderRouteInfo() {
+  const info = $('route-info');
+  if (!route) { info.textContent = '尚未載入路線。'; $('profile').hidden = true; return; }
+  const up = route.asc[route.pts.length - 1];
+  info.textContent = `${route.name}｜全長 ${(route.total / 1000).toFixed(1)} km` + (route.hasEle ? `｜總爬升 ${Math.round(up)} m` : '｜檔案沒有高度資料');
+  drawProfile();
+}
+function nearestOnRoute(p, i0, i1) {
+  const pts = route.pts, kx = RAD * EARTH_R * Math.cos(p[1] * RAD), ky = RAD * EARTH_R;
+  let best = { d: Infinity, i: i0, t: 0 };
+  for (let i = i0; i < i1; i++) {
+    const ax = (pts[i][0] - p[0]) * kx, ay = (pts[i][1] - p[1]) * ky;
+    const dx = (pts[i + 1][0] - p[0]) * kx - ax, dy = (pts[i + 1][1] - p[1]) * ky - ay;
+    const L2 = dx * dx + dy * dy;
+    const t = L2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L2)) : 0;
+    const d = Math.hypot(ax + t * dx, ay + t * dy);
+    if (d < best.d) best = { d, i, t };
+  }
+  return best;
+}
+function updateNav() {
+  if (!route || !fix) return;
+  const n = route.pts.length;
+  let b = null;
+  if (route.last != null) { // look near the last position first, so out-and-back routes do not jump to the return leg
+    b = nearestOnRoute(fix.p, Math.max(0, route.last - 50), Math.min(n - 1, route.last + 200));
+    if (b.d > 30) b = null;
+  }
+  if (!b) b = nearestOnRoute(fix.p, 0, n - 1);
+  route.last = b.i;
+  route.done = route.cum[b.i] + b.t * (route.cum[b.i + 1] - route.cum[b.i]);
+  $('s-rem').textContent = ((route.total - route.done) / 1000).toFixed(2);
+  $('s-asc').textContent = route.hasEle ? Math.round(route.asc[n - 1] - route.asc[b.i]) : '–';
+  $('s-off').textContent = Math.round(b.d);
+
+  const off = b.d > OFF_ROUTE_M && fix.acc <= OFF_ROUTE_M;
+  offCount = off ? offCount + 1 : (b.d <= OFF_ROUTE_M ? 0 : offCount);
+  const show = offCount >= 3;
+  $('banner').hidden = !show;
+  $('banner').textContent = `已偏離路線 ${Math.round(b.d)} m`;
+  $('stats').classList.toggle('off', show);
+  if (show && Date.now() - lastAlarm > 60000) { lastAlarm = Date.now(); alarm(); }
+  if (!$('sheet-route').hidden) drawProfile();
+}
+function drawProfile() {
+  const cv = $('profile');
+  if (!route || !route.hasEle) { cv.hidden = true; return; }
+  cv.hidden = false;
+  const W = cv.clientWidth, H = cv.clientHeight;
+  if (!W) return;
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = W * dpr; cv.height = H * dpr;
+  const ctx = cv.getContext('2d');
+  ctx.scale(dpr, dpr);
+  const pts = route.pts, n = pts.length;
+  let lo = Infinity, hi = -Infinity;
+  for (const p of pts) if (p[2] != null) { if (p[2] < lo) lo = p[2]; if (p[2] > hi) hi = p[2]; }
+  if (hi - lo < 20) hi = lo + 20;
+  const X = (d) => d / route.total * W, Y = (e) => H - 14 - (e - lo) / (hi - lo) * (H - 30);
+  const step = Math.max(1, Math.floor(n / (W * 2)));
+  ctx.beginPath(); ctx.moveTo(0, H);
+  let last = lo;
+  for (let i = 0; i < n; i += step) { if (pts[i][2] != null) last = pts[i][2]; ctx.lineTo(X(route.cum[i]), Y(last)); }
+  ctx.lineTo(W, H); ctx.closePath();
+  ctx.fillStyle = 'rgba(31,111,84,0.25)'; ctx.fill();
+  ctx.strokeStyle = '#1f6f54'; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.fillStyle = '#3d5248'; ctx.font = '11px system-ui, sans-serif';
+  ctx.fillText(Math.round(hi) + ' m', 4, 11);
+  ctx.fillText(Math.round(lo) + ' m', 4, H - 3);
+  if (fix && route.last != null) {
+    ctx.strokeStyle = '#1565c0'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(X(route.done), 0); ctx.lineTo(X(route.done), H); ctx.stroke();
+  }
+}
+
+/* ---------- track recording ---------- */
+let rec = store.get('rec', { on: false, pts: [], dist: 0 }); // pts: [lon,lat,ele,timeMs]
+let unsaved = 0, wakeLock = null;
+
+async function setWake(on) {
+  try {
+    if (on && !wakeLock && 'wakeLock' in navigator) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    } else if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
+  } catch (e) { /* not available or refused */ }
+}
+function saveRec() { unsaved = 0; if (!store.set('rec', rec)) toast('儲存空間不足，請先匯出軌跡'); }
+function recordPoint() {
+  if (!rec.on || !fix || fix.acc > 50) return;
+  const last = rec.pts[rec.pts.length - 1];
+  let d = 0;
+  if (last) { d = dist(last, fix.p); if (d < 5) return; }
+  rec.pts.push([+fix.p[0].toFixed(6), +fix.p[1].toFixed(6), fix.alt == null ? null : +fix.alt.toFixed(1), fix.t]);
+  rec.dist += d;
+  if (++unsaved >= 5) saveRec();
+  renderRec(true);
+}
+function renderRec(lineChanged) {
+  const n = rec.pts.length;
+  $('r-dist').textContent = (rec.dist / 1000).toFixed(2);
+  const sec = n > 1 ? Math.round((rec.pts[n - 1][3] - rec.pts[0][3]) / 1000) : 0;
+  $('r-time').textContent = Math.floor(sec / 3600) + ':' + String(Math.floor(sec % 3600 / 60)).padStart(2, '0');
+  $('r-asc').textContent = n ? Math.round(cumAscent(rec.pts, 10)[n - 1]) : 0;
+  $('rec-toggle').textContent = rec.on ? '暫停記錄' : (n ? '繼續記錄' : '開始記錄');
+  $('rec-export').disabled = n < 2; $('rec-clear').disabled = n === 0;
+  $('tab-rec').classList.toggle('live', rec.on);
+  $('tab-rec').textContent = rec.on ? '● 記錄中' : '記錄';
+  if (lineChanged && map.getSource('rec')) {
+    map.getSource('rec').setData(n > 1 ? lineFeature(rec.pts) : EMPTY);
+    ghost.src.rec = n > 1 ? rec.pts : null;
+    if (n % 20 === 0 || !rec.on) scheduleGhostRebuild();
+  }
+}
+function toGpx(name, pts) {
+  const seg = pts.map((p) => `<trkpt lat="${p[1]}" lon="${p[0]}">${p[2] != null ? `<ele>${p[2]}</ele>` : ''}<time>${new Date(p[3]).toISOString()}</time></trkpt>`).join('\n');
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Hiking3D" xmlns="http://www.topografix.com/GPX/1/1">\n<trk><name>${escXml(name)}</name><trkseg>\n${seg}\n</trkseg></trk>\n</gpx>\n`;
+}
+async function exportRec() {
+  if (rec.pts.length < 2) return;
+  const d = new Date(rec.pts[0][3]);
+  const name = `track-${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
+  const file = new File([toGpx(name, rec.pts)], name + '.gpx', { type: 'application/gpx+xml' });
+  if (navigator.maxTouchPoints > 0 && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file); a.download = file.name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+}
+
+/* ---------- offline download ---------- */
+let dlAbort = false, dlBusy = false;
+const lon2x = (lon, z) => Math.floor((lon + 180) / 360 * 2 ** z);
+const lat2y = (lat, z) => Math.floor((1 - Math.asinh(Math.tan(lat * RAD)) / Math.PI) / 2 * 2 ** z);
+function listTiles(b, tpl, z0, z1) {
+  const out = [];
+  for (let z = z0; z <= z1; z++) {
+    const max = 2 ** z - 1, cl = (v) => Math.max(0, Math.min(max, v));
+    const x0 = cl(lon2x(b.w, z)), x1 = cl(lon2x(b.e, z)), y0 = cl(lat2y(b.n, z)), y1 = cl(lat2y(b.s, z));
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) out.push(tpl.replace('{z}', z).replace('{x}', x).replace('{y}', y));
+  }
+  return out;
+}
+async function download(b) {
+  if (dlBusy) return;
+  const base = BASES[activeBase];
+  const zmax = Math.min(+$('dl-zoom').value, base.maxzoom);
+  const urls = listTiles(b, base.url, 7, zmax).concat(listTiles(b, DEM_URL, 6, DEM_MAXZ));
+  const status = $('dl-status');
+  if (urls.length > 8000) { status.textContent = `範圍太大（${urls.length} 張圖磚）。請放大地圖縮小範圍，或降低「最細層級」。`; return; }
+  if (!('caches' in window)) { status.textContent = '這個瀏覽器不支援離線儲存（需以 HTTPS 開啟）。'; return; }
+  if (!confirm(`將下載 ${urls.length} 張圖磚（${base.name}＋地形），約 ${Math.max(1, Math.round(urls.length * 0.04))} MB。要開始嗎？`)) return;
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  dlBusy = true; dlAbort = false;
+  const prog = $('dl-prog');
+  prog.hidden = false; prog.max = urls.length; prog.value = 0; $('dl-cancel').hidden = false;
+  const cache = await caches.open(TILE_CACHE);
+  let done = 0, failed = 0, next = 0;
+  const worker = async () => {
+    while (next < urls.length && !dlAbort) {
+      const u = urls[next++];
+      try {
+        if (!(await cache.match(u, { ignoreVary: true }))) {
+          const r = await fetch(u, { mode: 'cors' });
+          if (r.ok) await cache.put(u, r); else failed++;
+        }
+      } catch (e) { failed++; }
+      done++;
+      if (done % 5 === 0 || done === urls.length) { prog.value = done; status.textContent = `下載中 ${done} / ${urls.length}`; }
+    }
+  };
+  await Promise.all(Array.from({ length: 6 }, worker));
+  dlBusy = false; prog.hidden = true; $('dl-cancel').hidden = true;
+  status.textContent = dlAbort ? `已取消（完成 ${done} 張）。` : (failed ? `完成，但有 ${failed} 張失敗，可再按一次補抓。` : `完成，共 ${urls.length} 張，這個範圍可離線使用。`);
+  showUsage();
+}
+async function showUsage() {
+  const el = $('dl-usage');
+  try {
+    const e = await navigator.storage.estimate();
+    el.textContent = `已使用儲存空間約 ${(e.usage / 1048576).toFixed(0)} MB` + (e.quota ? `（上限約 ${(e.quota / 1048576).toFixed(0)} MB）` : '');
+  } catch (err) { el.textContent = ''; }
+}
+
+/* ---------- UI wiring ---------- */
+function openSheet(name) {
+  for (const s of document.querySelectorAll('.sheet')) s.hidden = s.id !== 'sheet-' + name || !s.hidden;
+  for (const b of document.querySelectorAll('#tabs button')) b.classList.toggle('on', !$('sheet-' + b.dataset.sheet).hidden);
+  if (name === 'route') drawProfile();
+  if (name === 'offline') showUsage();
+}
+document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('click', () => openSheet(b.dataset.sheet)));
+document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => openSheet('')));
+map.on('click', () => openSheet(''));
+
+$('b-loc').addEventListener('click', () => {
+  ensureCompass(); ensureAudio(); startGps();
+  setRealView(false);
+  setFollow(follow === 1 ? 2 : 1);
+  if (!fix) toast('定位中…');
+});
+$('b-bird').addEventListener('click', () => { ensureCompass(); ensureAudio(); birdseye(); });
+$('b-real').addEventListener('click', () => { ensureCompass(); ensureAudio(); startGps(); setRealView(!real.on); });
+$('b-3d').addEventListener('click', () => { setRealView(false); set3d(!is3d); });
+$('b-see').addEventListener('click', () => {
+  seeThrough = !seeThrough; store.set('seeThrough', seeThrough);
+  if (seeThrough && !is3d) set3d(true);
+  applySeeThrough(); rebuildGhost();
+  if (seeThrough) toast(route || rec.pts.length > 1 ? '透視：山形半透明，被山擋住的路徑以虛線顯示' : '透視已開啟。載入 GPX 路線後，可看到被山擋住的路段');
+});
+
+$('gpx-file').addEventListener('change', async (ev) => {
+  const f = ev.target.files[0];
+  ev.target.value = '';
+  if (!f) return;
+  try {
+    const data = parseGpx(await f.text());
+    if (!data.name) data.name = f.name.replace(/\.gpx$/i, '');
+    setRoute(data, true);
+    fitRoute();
+  } catch (e) { toast('無法載入：' + e.message, 5000); }
+});
+$('route-fit').addEventListener('click', () => { fitRoute(); openSheet(''); });
+$('route-rev').addEventListener('click', () => {
+  if (!route) return;
+  setRoute({ name: route.name, pts: route.pts.slice().reverse(), wpts: route.wpts }, true);
+  toast('已反向');
+});
+$('route-clear').addEventListener('click', () => { if (confirm('移除目前的路線？')) clearRoute(true); });
+
+$('rec-toggle').addEventListener('click', () => {
+  rec.on = !rec.on;
+  if (rec.on) { ensureCompass(); ensureAudio(); startGps(); if (!follow) setFollow(1); }
+  setWake(rec.on); saveRec(); renderRec(true);
+});
+$('rec-export').addEventListener('click', exportRec);
+$('rec-clear').addEventListener('click', () => {
+  if (!confirm('清除已記錄的軌跡？尚未匯出的資料會消失。')) return;
+  rec = { on: false, pts: [], dist: 0 }; setWake(false); saveRec(); renderRec(true);
+});
+
+$('dl-view').addEventListener('click', () => { const b = map.getBounds(); download({ w: b.getWest(), e: b.getEast(), s: b.getSouth(), n: b.getNorth() }); });
+$('dl-route').addEventListener('click', () => { if (route) download(routeBounds(0.01)); });
+$('dl-cancel').addEventListener('click', () => { dlAbort = true; });
+$('dl-clear').addEventListener('click', async () => {
+  if (!confirm('刪除所有已下載的離線地圖？')) return;
+  await caches.delete(TILE_CACHE); $('dl-status').textContent = '已刪除。'; showUsage();
+});
+
+document.querySelectorAll('input[name=base]').forEach((r) => {
+  r.checked = r.value === basePref;
+  r.addEventListener('change', () => { basePref = r.value; store.set('base', basePref); applyBase(); });
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') { if (rec.on) setWake(true); } else if (rec.pts.length) saveRec();
+});
+window.addEventListener('pagehide', () => { if (rec.pts.length) saveRec(); });
+
+map.on('moveend', () => {
+  if (real.on) return;
+  applyBase();
+  const c = map.getCenter();
+  store.set('view', { c: [+c.lng.toFixed(5), +c.lat.toFixed(5)], z: +map.getZoom().toFixed(2), b: Math.round(map.getBearing()) });
+});
+map.on('idle', () => { if (seeThrough && is3d && (ghost.src.route || ghost.src.rec)) { if (!ghost.settled) { ghost.settled = true; rebuildGhost(); } } });
+map.on('movestart', () => { ghost.settled = false; });
+
+map.on('load', () => {
+  map.addSource('route', { type: 'geojson', data: EMPTY });
+  map.addSource('rec', { type: 'geojson', data: EMPTY });
+  const round = { 'line-join': 'round', 'line-cap': 'round' };
+  map.addLayer({ id: 'route-case', type: 'line', source: 'route', layout: round, paint: { 'line-color': '#fff', 'line-width': 7, 'line-opacity': 0.85 } });
+  map.addLayer({ id: 'route', type: 'line', source: 'route', layout: round, paint: { 'line-color': '#b0007a', 'line-width': 4 } });
+  map.addLayer({ id: 'rec-case', type: 'line', source: 'rec', layout: round, paint: { 'line-color': '#fff', 'line-width': 6, 'line-opacity': 0.85 } });
+  map.addLayer({ id: 'rec', type: 'line', source: 'rec', layout: round, paint: { 'line-color': '#1565c0', 'line-width': 3.5 } });
+
+  ghost.canvas = document.createElement('canvas');
+  ghost.canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1';
+  map.getContainer().appendChild(ghost.canvas);
+  ghost.ctx = ghost.canvas.getContext('2d');
+  map.addLayer({ id: 'ghost', type: 'custom', renderingMode: '2d', render: (gl, matrix) => drawGhost(matrix) });
+
+  set3d(is3d, false);
+  applyBase();
+  const saved = store.get('route', null);
+  if (saved && saved.pts && saved.pts.length > 1) setRoute(saved, false);
+  renderRec(true);
+  if (rec.on) { startGps(); setFollow(1); setWake(true); }
+  else if (navigator.permissions && navigator.permissions.query) {
+    navigator.permissions.query({ name: 'geolocation' }).then((p) => { if (p.state === 'granted') { startGps(); setFollow(1); } }).catch(() => {});
+  }
+  window._ready = true;
+});
+
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
