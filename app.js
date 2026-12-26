@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v16'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v17'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -384,16 +384,36 @@ function setFollow(mode) {
 }
 map.on('dragstart', () => { if (follow) setFollow(0); });
 
+const GPS_OPT = { enableHighAccuracy: true, maximumAge: 1000, timeout: 30000 };
+let gpsDog = 0, gpsTries = 0;
+function gpsStatus(s) { if (!fix) $('coords').textContent = s; }
 function startGps() {
   if (watchId != null) return;
-  if (!('geolocation' in navigator)) { toast('這個瀏覽器不支援定位'); return; }
-  watchId = navigator.geolocation.watchPosition(onFix, onGpsError, { enableHighAccuracy: true, maximumAge: 1000, timeout: 30000 });
+  if (!('geolocation' in navigator)) { toast('這個瀏覽器不支援定位'); gpsStatus('這個瀏覽器不支援定位'); return; }
+  if (!window.isSecureContext) { toast('定位需要 https 連線'); gpsStatus('定位需要 https 連線'); return; }
+  gpsStatus('定位中…');
+  watchId = navigator.geolocation.watchPosition(onFix, onGpsError, GPS_OPT);
+  // A quick coarse answer first: indoors the precise one can take a long time (or never comes).
+  navigator.geolocation.getCurrentPosition((p) => { if (!fix) onFix(p); }, () => {}, { enableHighAccuracy: false, maximumAge: 60000, timeout: 15000 });
+  // Some iOS home-screen apps never call back at all: start the watch again when nothing has arrived.
+  clearTimeout(gpsDog);
+  gpsDog = setTimeout(() => {
+    if (fix || watchId == null) return;
+    navigator.geolocation.clearWatch(watchId); watchId = null;
+    if (++gpsTries <= 3) { startGps(); gpsStatus(`定位中…（已等 ${gpsTries * 20} 秒，重試第 ${gpsTries} 次）`); }
+    else { gpsTries = 0; gpsStatus('定位沒有回應（系統未回報位置，也未回報錯誤）'); toast('手機一直沒有回報位置。請確認「設定 → 隱私權與安全性 → 定位服務」已開啟，再按一次「定位」。', 9000); }
+  }, 20000);
 }
 function onGpsError(err) {
+  const detail = `代碼 ${err.code}` + (err.message ? `：${err.message}` : '');
   if (err.code === 1) {
-    toast('定位權限被拒絕。請到瀏覽器設定允許本網站使用位置。', 6000);
-    navigator.geolocation.clearWatch(watchId); watchId = null; setFollow(0);
-  } else if (!fix) toast('還收不到 GPS 訊號，請到空曠處稍候…');
+    toast('定位權限被拒絕。iPhone：設定 → 隱私權與安全性 → 定位服務 →「Safari 網站」選「使用 App 期間」；Android：瀏覽器的網站設定允許位置。', 10000);
+    gpsStatus(`定位被拒絕（${detail}）`);
+    navigator.geolocation.clearWatch(watchId); watchId = null; clearTimeout(gpsDog); setFollow(0);
+  } else if (!fix) {
+    gpsStatus(err.code === 3 ? `等不到位置，持續嘗試中（${detail}）` : `無法取得位置，持續嘗試中（${detail}）`);
+    toast('還收不到 GPS 訊號，請到空曠處稍候…');
+  }
 }
 function onFix(pos) {
   const c = pos.coords;
