@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v9'; // shown on the map; raise it with every release
+const APP_VERSION = 'v10'; // shown on the map; raise it with every release
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -1090,6 +1090,7 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('pagehide', () => { if (rec.pts.length) saveRec(); });
 
+map.on('zoom', () => { if (!real.on) document.body.classList.toggle('far', map.getZoom() < 11.5); });
 map.on('moveend', () => {
   if (real.on) return;
   applyBase();
