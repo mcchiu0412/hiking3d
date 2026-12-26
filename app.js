@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v14'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v15'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -482,9 +482,12 @@ function alarm() {
 }
 
 /* ---------- real view: camera at your own position, looking where the phone points ---------- */
-const real = { on: false, h: null, p: null, raf: 0, t: 0, ground: null, anchor: null, key: '' };
+const real = { on: false, hover: false, eye: 15, h: null, p: null, raf: 0, t: 0, ground: null, anchor: null, key: '' };
 const EYE_HEIGHT = 15;   // metres above the terrain model, so its coarse grid does not block the view
 const DEFAULT_FOV = 36.87, REAL_FOV = 55;
+// hover: the same view from straight above your own position, at a height set with the slider (log scale)
+const HOVER_MIN = 20, HOVER_MAX = 3000;
+let hoverH = Math.max(HOVER_MIN, Math.min(HOVER_MAX, store.get('hoverH', 300)));
 function renderReal() {
   if (!real.on) return;
   real.raf = requestAnimationFrame(renderReal);
@@ -497,9 +500,10 @@ function renderReal() {
   if (g != null) real.ground = real.ground == null || g > real.ground ? g : real.ground + (g - real.ground) * 0.2;
   const ground = real.ground != null ? real.ground : (!sim && fix && fix.alt != null ? fix.alt : 0);
   const brg = real.h != null ? real.h : map.getBearing();
-  let pitch = Math.max(25, Math.min(140, real.p != null ? real.p : map.getPitch()));
+  let pitch = Math.max(real.hover ? 5 : 25, Math.min(140, real.p != null ? real.p : map.getPitch()));
   if (Math.abs(pitch - 90) < 0.1) pitch = pitch < 90 ? 89.9 : 90.1; // exactly level has no ground point under the screen centre and never finishes loading
-  const key = [pos[0], pos[1], Math.round(ground), brg.toFixed(1), pitch.toFixed(1)].join();
+  const eye = real.eye;
+  const key = [pos[0], pos[1], Math.round(ground), brg.toFixed(1), pitch.toFixed(1), Math.round(eye)].join();
   if (key === real.key) return;
   real.key = key;
   // The map "centre" is a point on the line of sight, and MapLibre's near clipping plane sits at about 1/48 of the
@@ -507,8 +511,9 @@ function renderReal() {
   // away when looking level, so everything within hundreds of metres was clipped and the skirts of far tiles
   // showed as a striped wall. Keep the centre within 100 m; looking down, put it where the sight line meets the
   // ground so its height (used as the assumed height of tiles whose elevation is not loaded yet) is realistic.
-  const camAlt = ground + EYE_HEIGHT, pr = pitch * RAD;
-  const D = pitch < 90 ? Math.min(100, EYE_HEIGHT / Math.max(Math.cos(pr), 1e-6)) : 100;
+  // High above the ground nothing is close, so the centre may sit further away (better depth precision).
+  const camAlt = ground + eye, pr = pitch * RAD, dMax = Math.max(100, eye / 2);
+  const D = pitch < 90 ? Math.min(dMax, eye / Math.max(Math.cos(pr), 1e-6)) : dMax;
   const tgt = destPoint(pos, brg, D * Math.sin(pr));
   const o = map.calculateCameraOptionsFromTo(new maplibregl.LngLat(pos[0], pos[1]), camAlt,
     new maplibregl.LngLat(tgt[0], tgt[1]), camAlt - D * Math.cos(pr));
@@ -526,12 +531,25 @@ function setTileZoomFn(fn) {
     if (s) s.calculateTileZoom = fn;
   }
 }
-function setRealView(on) {
-  if (on === real.on) return;
-  real.on = on;
+function hoverLabel() { $('hover-val').textContent = '離地 ' + (hoverH < 1000 ? Math.round(hoverH) + ' m' : (hoverH / 1000).toFixed(2) + ' km'); }
+function setRealView(on, hov) {
+  hov = !!(on && hov);
+  if (on === real.on && hov === real.hover) return;
+  const was = real.on;
+  real.on = on; real.hover = hov; real.eye = hov ? hoverH : EYE_HEIGHT; real.key = '';
+  document.body.classList.toggle('hover', hov);
+  $('b-hover').classList.toggle('on', hov);
+  $('b-real').classList.toggle('on', on && !hov);
+  $('hover-box').hidden = !hov;
+  meEl.style.visibility = on && !hov ? 'hidden' : ''; // from the air your own position is worth seeing
+  if (hov) {
+    $('hover-h').value = Math.round(100 * Math.log(hoverH / HOVER_MIN) / Math.log(HOVER_MAX / HOVER_MIN));
+    hoverLabel();
+    toast('騰空：拖左側滑桿調整離地高度；轉動手機（或兩指旋轉畫面）可環顧四周。', 5000);
+  }
+  if (on && was) return; // only switched between eye level and hovering
   setTileZoomFn(on ? realTileZoom : undefined);
   document.body.classList.toggle('real', on);
-  $('b-real').classList.toggle('on', on);
   const pos = viewPos() || map.getCenter().toArray();
   if (on) {
     if (!is3d) set3d(true, false);
@@ -543,10 +561,10 @@ function setRealView(on) {
     map.setCenterClampedToGround(false);
     map.setVerticalFieldOfView(REAL_FOV);
     map.dragPan.disable();
-    meEl.style.visibility = 'hidden';
-    if (real.h == null) map.jumpTo({ center: pos, bearing: startBearing, pitch: 85, zoom: 15 });
+    if (real.h == null) map.jumpTo({ center: pos, bearing: startBearing, pitch: hov ? 72 : 85, zoom: 15 });
     renderReal();
-    if (sim) toast('從選定的地點看出去。轉動手機可環顧四周。', 4000);
+    if (hov) { /* its own hint is already on screen */ }
+    else if (sim) toast('從選定的地點看出去。轉動手機可環顧四周。', 4000);
     else if (!fix) toast('尚未定位，先從畫面中心示範。可按「選點」指定地點，或按「定位」從你的位置看出去。', 5000);
     else setTimeout(() => { if (real.on && real.h == null) toast('收不到指南針，無法對準手機方位。可用兩指旋轉畫面。', 5000); }, 3000);
   } else {
@@ -556,7 +574,6 @@ function setRealView(on) {
     map.jumpTo({ center: pos, pitch: 60, zoom: 15, bearing: map.getBearing() });
     map.setMaxPitch(85);
     map.dragPan.enable();
-    meEl.style.visibility = '';
   }
 }
 
@@ -921,14 +938,35 @@ async function setWake(on) {
       wakeLock = await navigator.wakeLock.request('screen');
       wakeLock.addEventListener('release', () => { wakeLock = null; });
     } else if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
-  } catch (e) { /* not available or refused */ }
+    else if (on && !('wakeLock' in navigator)) wakeWarn();
+  } catch (e) { if (on && document.visibilityState === 'visible') wakeWarn(); }
+}
+let wakeWarned = false;
+function wakeWarn() {
+  if (wakeWarned) return;
+  wakeWarned = true;
+  toast('這支手機無法由網頁保持螢幕開啟。請到系統設定把「自動鎖定」改成「永不」，否則螢幕一關記錄就會中斷。', 9000);
+}
+// Pocket lock: the screen stays on (a web page gets no GPS once it is off) but goes black and ignores touches.
+let pocketTimer = 0;
+function setPocket(on) {
+  $('pocket').hidden = !on;
+  if (on) { openSheet(''); setWake(true); renderPocket(); }
+}
+function renderPocket() {
+  if ($('pocket').hidden) return;
+  $('pocket-info').textContent = (rec.on ? '記錄中 ' : '記錄已暫停 ') + (rec.dist / 1000).toFixed(2) + ' km';
 }
 function saveRec() { unsaved = 0; if (!store.set('rec', rec)) toast('儲存空間不足，請先匯出軌跡'); }
 function recordPoint() {
   if (!rec.on || !fix || fix.acc > 50) return;
   const last = rec.pts[rec.pts.length - 1];
   let d = 0;
-  if (last) { d = dist(last, fix.p); if (d < 5) return; }
+  if (last) {
+    d = dist(last, fix.p); if (d < 5) return;
+    const gap = fix.t - last[3];
+    if (gap > 180000) toast(`記錄中斷了 ${Math.round(gap / 60000)} 分鐘（螢幕關閉或 App 被關掉期間收不到定位），已從目前位置接續。`, 8000);
+  }
   rec.pts.push([+fix.p[0].toFixed(6), +fix.p[1].toFixed(6), fix.alt == null ? null : +fix.alt.toFixed(1), fix.t]);
   rec.dist += d;
   if (++unsaved >= 5) saveRec();
@@ -944,6 +982,7 @@ function renderRec(lineChanged) {
   $('rec-export').disabled = n < 2; $('rec-save').disabled = n < 2; $('rec-clear').disabled = n === 0;
   $('tab-rec').classList.toggle('live', rec.on);
   $('tab-rec').textContent = rec.on ? '● 記錄中' : '記錄';
+  renderPocket();
   if (lineChanged && map.getSource('rec')) {
     map.getSource('rec').setData(n > 1 ? lineFeature(rec.pts) : EMPTY);
     ghost.src.rec = n > 1 ? rec.pts : null;
@@ -1050,7 +1089,13 @@ $('b-loc').addEventListener('click', () => {
   if (!fix) toast('定位中…');
 });
 $('b-bird').addEventListener('click', () => { ensureCompass(); ensureAudio(); birdseye(); });
-$('b-real').addEventListener('click', () => { ensureCompass(); ensureAudio(); startGps(); setRealView(!real.on); });
+$('b-real').addEventListener('click', () => { ensureCompass(); ensureAudio(); startGps(); setRealView(!(real.on && !real.hover), false); });
+$('b-hover').addEventListener('click', () => { ensureCompass(); ensureAudio(); startGps(); setRealView(!real.hover, true); });
+$('hover-h').addEventListener('input', () => {
+  hoverH = HOVER_MIN * Math.pow(HOVER_MAX / HOVER_MIN, $('hover-h').value / 100);
+  real.eye = hoverH; hoverLabel();
+});
+$('hover-h').addEventListener('change', () => store.set('hoverH', Math.round(hoverH)));
 $('b-3d').addEventListener('click', () => { setRealView(false); set3d(!is3d); });
 $('b-see').addEventListener('click', () => {
   seeThrough = !seeThrough; store.set('seeThrough', seeThrough);
@@ -1102,6 +1147,12 @@ $('rec-toggle').addEventListener('click', () => {
   setWake(rec.on || navOn); saveRec(); renderRec(true);
 });
 $('rec-export').addEventListener('click', exportRec);
+$('rec-pocket').addEventListener('click', () => setPocket(true));
+const pocketDown = (e) => { e.preventDefault(); clearTimeout(pocketTimer); $('pocket').classList.add('hold'); pocketTimer = setTimeout(() => { $('pocket').classList.remove('hold'); setPocket(false); }, 2000); };
+const pocketUp = () => { clearTimeout(pocketTimer); $('pocket').classList.remove('hold'); };
+$('pocket').addEventListener('pointerdown', pocketDown);
+['pointerup', 'pointercancel', 'pointerleave'].forEach((t) => $('pocket').addEventListener(t, pocketUp));
+$('pocket').addEventListener('contextmenu', (e) => e.preventDefault());
 $('rec-clear').addEventListener('click', () => {
   if (!confirm('清除已記錄的軌跡？尚未匯出的資料會消失。')) return;
   rec = { on: false, pts: [], dist: 0 }; setWake(navOn); saveRec(); renderRec(true);

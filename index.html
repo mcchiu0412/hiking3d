@@ -13,7 +13,7 @@
 <link rel="apple-touch-icon" href="icons/yushan-180.png">
 <link rel="icon" href="icons/yushan-192.png">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=14">
+<link rel="stylesheet" href="style.css?v=15">
 </head>
 <body>
 <header id="stats">
@@ -39,9 +39,11 @@
     <button id="b-pick" type="button">選點</button>
     <button id="b-bird" type="button">鳥瞰</button>
     <button id="b-real" type="button">實景</button>
+    <button id="b-hover" type="button">騰空</button>
     <button id="b-3d" type="button" class="on">3D</button>
     <button id="b-see" type="button">透視</button>
   </div>
+  <div id="hover-box" hidden><span id="hover-val"></span><div class="track"><input id="hover-h" type="range" min="0" max="100" step="1" value="54" aria-label="離地高度"></div><small>高度</small></div>
   <div id="toast" hidden></div>
 
   <section class="sheet" id="sheet-route" hidden>
@@ -73,9 +75,10 @@
       <button class="btn primary" id="rec-toggle" type="button">開始記錄</button>
       <button class="btn" id="rec-export" type="button" disabled>匯出 GPX</button>
       <button class="btn" id="rec-save" type="button" disabled>存入我的路線</button>
+      <button class="btn" id="rec-pocket" type="button">鎖定畫面（放口袋）</button>
       <button class="btn danger" id="rec-clear" type="button" disabled>清除</button>
     </div>
-    <p class="hint">記錄時螢幕會保持開啟。網頁在螢幕關閉或切到其他 App 時會被系統暫停，那段期間不會有軌跡點，請保持本頁在前景。</p>
+    <p class="hint">記錄時螢幕會保持開啟。網頁版在螢幕關閉、切到其他 App 或把 App 滑掉時收不到定位，那段期間不會有軌跡點（重新打開後會自動接續）。要把手機放進口袋，請按「鎖定畫面」：螢幕變黑、不怕誤觸，但仍持續記錄；長按 2 秒解鎖。請不要按電源鍵關螢幕。</p>
   </section>
 
   <section class="sheet" id="sheet-offline" hidden>
@@ -116,6 +119,8 @@
   </section>
 </main>
 
+<div id="pocket" hidden><div><b id="pocket-info"></b><span>畫面已鎖定，持續記錄中<br>長按 2 秒解鎖</span></div></div>
+
 <nav id="tabs">
   <button type="button" data-sheet="route">路線</button>
   <button type="button" data-sheet="rec" id="tab-rec">記錄</button>
@@ -124,6 +129,6 @@
 </nav>
 
 <script src="vendor/maplibre-gl.js"></script>
-<script src="app.js?v=14"></script>
+<script src="app.js?v=15"></script>
 </body>
 </html>
