@@ -153,3 +153,35 @@ body.real .maplibregl-ctrl-scale { display: none; } /* a scale bar means nothing
 #pocket b { display: block; font-size: 22px; margin-bottom: 10px; }
 #pocket span { font-size: 14px; line-height: 1.6; }
 #pocket.hold { color: #1f9d72; }
+
+/* team: position sharing */
+#tabs button { font-size: 14px; padding: 0 2px; white-space: nowrap; }
+#tabs button.team-on { color: #1565c0; }
+.field input[type=text] { font: inherit; padding: 9px 10px; border-radius: 8px; border: 1px solid #b9c6bf; width: 55%; min-width: 0; }
+#team-code, #team-code-show { letter-spacing: .18em; font-weight: 700; text-transform: uppercase; }
+.codeline { font-size: 15px; }
+#team-code-show { font-size: 26px; color: #1f6f54; margin-left: 8px; user-select: all; -webkit-user-select: all; }
+#team-net { font-size: 13px; }
+#team-net.ok { color: #1f6f54; }
+#team-net.bad { color: #c62828; }
+#team-qr { text-align: center; margin: 10px 0; }
+#team-qr svg { width: min(72vw, 280px); height: auto; }
+#team-qr p { font-size: 13px; color: #5b6b63; margin: 2px 0 0; }
+.mrow {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 50px; padding: 6px 4px; border: 0; border-bottom: 1px solid #eef2ef;
+  background: none; font: inherit; text-align: left; color: #16241d;
+}
+.mrow i { flex: none; width: 16px; height: 16px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.35); }
+.mrow span { display: flex; flex-direction: column; min-width: 0; }
+.mrow small { color: #5b6b63; font-size: 12.5px; }
+.mrow.stale b { color: #7a7a7a; }
+.mate { display: flex; flex-direction: column; align-items: center; cursor: pointer; }
+.mate .pin {
+  width: 26px; height: 26px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.45), 0 1px 5px rgba(0,0,0,.5);
+  color: #fff; font-size: 13px; font-weight: 700; line-height: 20px; text-align: center;
+}
+.mate .tag {
+  margin-top: 2px; background: rgba(255,255,255,.92); color: #16241d; border-radius: 8px; padding: 0 6px; font-size: 12px; font-weight: 600;
+  white-space: nowrap; box-shadow: 0 1px 3px rgba(0,0,0,.35);
+}
+.mate.stale .tag { color: #6a6a6a; }

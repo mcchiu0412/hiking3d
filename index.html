@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>登山 3D 導航</title>
-<meta name="description" content="登山用 3D 地圖導航：GPS 定位、GPX 路線、軌跡記錄、離線地圖、鳥瞰／實景／騰空視角。">
+<meta name="description" content="登山用 3D 地圖導航：GPS 定位、GPX 路線、軌跡記錄、離線地圖、鳥瞰／實景／騰空視角、隊伍位置分享。">
 <meta property="og:type" content="website">
 <meta property="og:title" content="登山 3D 導航">
-<meta property="og:description" content="登山用 3D 地圖導航：GPS 定位、GPX 路線、軌跡記錄、離線地圖、鳥瞰／實景／騰空視角。">
+<meta property="og:description" content="登山用 3D 地圖導航：GPS 定位、GPX 路線、軌跡記錄、離線地圖、鳥瞰／實景／騰空視角、隊伍位置分享。">
 <meta property="og:url" content="https://mcchiu0412.github.io/hiking3d/">
 <meta property="og:image" content="https://mcchiu0412.github.io/hiking3d/icons/share-yushan.png">
 <meta property="og:image:width" content="512">
@@ -22,7 +22,7 @@
 <link rel="apple-touch-icon" href="icons/yushan-180.png">
 <link rel="icon" href="icons/yushan-192.png">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=17">
+<link rel="stylesheet" href="style.css?v=18">
 </head>
 <body>
 <header id="stats">
@@ -95,6 +95,41 @@
     <p class="hint">記錄時螢幕會保持開啟。網頁版在螢幕關閉、切到其他 App 或把 App 滑掉時收不到定位，那段期間不會有軌跡點（重新打開後會自動接續）。要把手機放進口袋，請按「鎖定畫面」：螢幕變黑、不怕誤觸，但仍持續記錄；長按 2 秒解鎖。請不要按電源鍵關螢幕。</p>
   </section>
 
+  <section class="sheet" id="sheet-team" hidden>
+    <h2>隊伍（分享位置）<button class="x" type="button" data-close>關閉</button></h2>
+    <div id="team-off">
+      <label class="field">我的暱稱 <input id="team-name" type="text" maxlength="12" placeholder="例如：小明" autocomplete="nickname"></label>
+      <div class="btns"><button class="btn primary" id="team-create" type="button">建立新隊伍</button></div>
+      <h3>或加入山友建立的隊伍</h3>
+      <label class="field">隊伍代碼 <input id="team-code" type="text" maxlength="6" placeholder="6 碼" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false"></label>
+      <div class="btns"><button class="btn primary" id="team-join" type="button">加入隊伍</button></div>
+      <p class="hint">加入後，隊友會在地圖上看到彼此的位置、最後回報時間與走過的軌跡。位置先在手機上加密才送出，只有知道隊伍代碼的人看得到；離開隊伍就停止分享。需要手機網路：沒有訊號時收不到也送不出位置，恢復後自動補上。和記錄軌跡一樣，螢幕關閉或切到其他 App 時會暫停。</p>
+    </div>
+    <div id="team-on" hidden>
+      <p class="codeline">隊伍代碼 <b id="team-code-show"></b></p>
+      <p id="team-net"></p>
+      <div class="btns">
+        <button class="btn primary" id="team-share" type="button">分享邀請連結</button>
+        <button class="btn" id="team-qr-btn" type="button">顯示 QR 碼</button>
+      </div>
+      <div id="team-qr" hidden></div>
+      <h3>隊友（點一下看他的位置）</h3>
+      <div id="team-list"></div>
+      <label class="field">脫隊提醒距離
+        <select id="team-far">
+          <option value="0">不提醒</option>
+          <option value="200">200 公尺</option>
+          <option value="500">500 公尺</option>
+          <option value="1000">1 公里</option>
+          <option value="2000">2 公里</option>
+        </select>
+      </label>
+      <label class="radio"><input type="checkbox" id="team-trails"> 顯示隊友走過的軌跡</label>
+      <div class="btns"><button class="btn danger" id="team-leave" type="button">離開隊伍</button></div>
+      <p class="hint">隊友離你超過提醒距離，或超過 10 分鐘沒有回報位置時，會發出聲音與提示。超過 5 分鐘沒回報的隊友以灰色顯示在最後回報的位置。分享期間螢幕保持開啟。</p>
+    </div>
+  </section>
+
   <section class="sheet" id="sheet-offline" hidden>
     <h2>離線地圖<button class="x" type="button" data-close>關閉</button></h2>
     <p>出發前在有網路的地方下載，山上沒訊號也能看地圖與 3D 地形。看過的地方也會自動保留。</p>
@@ -138,11 +173,14 @@
 <nav id="tabs">
   <button type="button" data-sheet="route">路線</button>
   <button type="button" data-sheet="rec" id="tab-rec">記錄</button>
+  <button type="button" data-sheet="team" id="tab-team">隊伍</button>
   <button type="button" data-sheet="offline">離線</button>
   <button type="button" data-sheet="layers">底圖</button>
 </nav>
 
 <script src="vendor/maplibre-gl.js"></script>
-<script src="app.js?v=17"></script>
+<script src="vendor/qrcode.js"></script>
+<script src="app.js?v=18"></script>
+<script src="team.js?v=18"></script>
 </body>
 </html>
