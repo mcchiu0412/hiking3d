@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v18'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v19'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -382,7 +382,7 @@ function setFollow(mode) {
     map.easeTo(o);
   }
 }
-map.on('dragstart', () => { if (follow) setFollow(0); });
+map.on('dragstart', () => { autoReal = false; if (follow) setFollow(0); });
 
 const GPS_OPT = { enableHighAccuracy: true, maximumAge: 1000, timeout: 30000 };
 let gpsDog = 0, gpsTries = 0;
@@ -430,7 +430,14 @@ function onFix(pos) {
 
   if (firstFix) {
     firstFix = false;
-    if (follow) map.flyTo({ center: fix.p, zoom: Math.max(map.getZoom(), 15), duration: 1200 });
+    if (autoReal && !real.on && !navOn && !document.querySelector('.sheet:not([hidden])')) {
+      // open straight into real view: it is what sets this app apart
+      autoReal = false;
+      setRealView(true, false);
+      if (real.h == null) toast('實景模式：點一下畫面啟用指南針，畫面就會跟著手機的方向轉。按「實景」可回到地圖。', 8000);
+      else toast('實景模式：轉動手機環顧四周。按「實景」可回到地圖。', 5000);
+    } else if (follow) map.flyTo({ center: fix.p, zoom: Math.max(map.getZoom(), 15), duration: 1200 });
+    autoReal = false;
   } else if (follow) {
     const o = { center: fix.p, duration: 800, easing: (t) => t };
     if (follow === 2 && heading != null) o.bearing = heading;
@@ -470,6 +477,12 @@ function onOrientation(e) {
     if (now - lastBearingAt > 350 && d > 4) { lastBearingAt = now; map.easeTo({ bearing: h, center: fix.p, duration: 300, easing: (t) => t }); }
   }
 }
+// Open in real view once the first position arrives, unless the user has already started doing something else.
+let autoReal = true;
+document.addEventListener('click', (e) => {
+  ensureCompass(); // iOS hands out the compass only after a tap: the first tap anywhere will do
+  if (e.target.closest && e.target.closest('#side, #tabs')) autoReal = false;
+}, true);
 let compassAsked = false;
 function ensureCompass() { // must be called from a tap: iOS only grants the compass after a user gesture
   if (compassAsked) return;
@@ -596,7 +609,7 @@ function setRealView(on, hov) {
     if (hov) { /* its own hint is already on screen */ }
     else if (sim) toast('從選定的地點看出去。轉動手機可環顧四周。', 4000);
     else if (!fix) toast('尚未定位，先從畫面中心示範。可按「選點」指定地點，或按「定位」從你的位置看出去。', 5000);
-    else setTimeout(() => { if (real.on && real.h == null) toast('收不到指南針，無法對準手機方位。可用兩指旋轉畫面。', 5000); }, 3000);
+    else if (compassAsked) setTimeout(() => { if (real.on && real.h == null) toast('收不到指南針，無法對準手機方位。可用兩指旋轉畫面。', 5000); }, 3000);
   } else {
     cancelAnimationFrame(real.raf);
     map.setCenterClampedToGround(true);
@@ -1269,9 +1282,7 @@ map.on('load', () => {
   })();
   renderRec(true);
   if (rec.on) { startGps(); setFollow(1); setWake(true); }
-  else if (navigator.permissions && navigator.permissions.query) {
-    navigator.permissions.query({ name: 'geolocation' }).then((p) => { if (p.state === 'granted') { startGps(); setFollow(1); } }).catch(() => {});
-  }
+  else { startGps(); setFollow(1); } // ask for the position straight away: the app opens in real view from where you stand
   window._ready = true;
 });
 
