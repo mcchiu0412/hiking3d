@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v22'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v23'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -705,6 +705,9 @@ function setRealView(on, hov) {
     map.setMaxPitch(150);
     map.setCenterClampedToGround(false);
     map.setVerticalFieldOfView(REAL_FOV);
+    // The haze is worked out from the far clipping plane and the pitch; with real view's long range it turned
+    // distant mountains plain white at some angles, hiding their relief. No haze on the ground in real view.
+    map.setSky({ ...style.sky, 'fog-ground-blend': 1 });
     map.dragPan.disable();
     if (real.h == null) map.jumpTo({ center: pos, bearing: startBearing, pitch: hov ? 72 : 85, zoom: 15 });
     renderReal();
@@ -717,6 +720,7 @@ function setRealView(on, hov) {
     if (map.transform.clearNearFarZOverride) map.transform.clearNearFarZOverride();
     map.setCenterClampedToGround(true);
     map.setVerticalFieldOfView(DEFAULT_FOV);
+    map.setSky(style.sky);
     map.jumpTo({ center: pos, pitch: 60, zoom: 15, bearing: map.getBearing() });
     map.setMaxPitch(85);
     map.dragPan.enable();
