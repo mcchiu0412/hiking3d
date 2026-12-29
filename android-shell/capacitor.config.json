@@ -1,0 +1,12 @@
+{
+  "appId": "tw.hiking3d.app",
+  "appName": "登山導航",
+  "webDir": "www",
+  "server": {
+    "url": "https://mcchiu0412.github.io/hiking3d/",
+    "androidScheme": "https"
+  },
+  "android": {
+    "useLegacyBridge": true
+  }
+}

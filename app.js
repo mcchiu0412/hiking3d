@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v41'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v42'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -409,8 +409,32 @@ map.on('dragstart', () => { autoReal = false; if (follow) setFollow(0); });
 const GPS_OPT = { enableHighAccuracy: true, maximumAge: 1000, timeout: 30000 };
 let gpsDog = 0, gpsTries = 0;
 function gpsStatus(s) { if (!fix) $('coords').textContent = s; }
+// Inside the Android app the position comes from a native service that keeps running with the screen off.
+const NATIVE_GPS = !!(window.Capacitor && typeof Capacitor.nativeCallback === 'function' &&
+  (Capacitor.PluginHeaders || []).some((h) => h.name === 'BackgroundGeolocation'));
+let nativeWatch = null;
+function stopWatch() {
+  if (watchId === 'native') {
+    if (nativeWatch) Capacitor.nativePromise('BackgroundGeolocation', 'removeWatcher', { id: nativeWatch }).catch(() => {});
+    nativeWatch = null;
+  } else if (watchId != null) navigator.geolocation.clearWatch(watchId);
+  watchId = null;
+}
+function startNativeGps() {
+  gpsStatus('定位中…');
+  watchId = 'native';
+  const id = Capacitor.nativeCallback('BackgroundGeolocation', 'addWatcher', {
+    backgroundTitle: '登山導航正在定位', backgroundMessage: '螢幕關閉時仍會持續記錄位置',
+    requestPermissions: true, stale: false, distanceFilter: 0,
+  }, (loc, err) => {
+    if (err || !loc) { onGpsError({ code: err && err.code === 'NOT_AUTHORIZED' ? 1 : 2, message: (err && err.message) || '' }); return; }
+    onFix({ coords: { longitude: loc.longitude, latitude: loc.latitude, altitude: loc.altitude, accuracy: loc.accuracy, speed: loc.speed, heading: loc.bearing }, timestamp: loc.time || Date.now() });
+  });
+  Promise.resolve(id).then((v) => { if (watchId === 'native') nativeWatch = v; }).catch(() => {});
+}
 function startGps() {
   if (watchId != null) return;
+  if (NATIVE_GPS) { startNativeGps(); return; }
   if (!('geolocation' in navigator)) { toast('這個瀏覽器不支援定位'); gpsStatus('這個瀏覽器不支援定位'); return; }
   if (!window.isSecureContext) { toast('定位需要 https 連線'); gpsStatus('定位需要 https 連線'); return; }
   gpsStatus('定位中…');
@@ -421,7 +445,7 @@ function startGps() {
   clearTimeout(gpsDog);
   gpsDog = setTimeout(() => {
     if (fix || watchId == null) return;
-    navigator.geolocation.clearWatch(watchId); watchId = null;
+    stopWatch();
     if (++gpsTries <= 3) { startGps(); gpsStatus(`定位中…（已等 ${gpsTries * 20} 秒，重試第 ${gpsTries} 次）`); }
     else { gpsTries = 0; gpsStatus('定位沒有回應（系統未回報位置，也未回報錯誤）'); toast('手機一直沒有回報位置。請確認「設定 → 隱私權與安全性 → 定位服務」已開啟，再按一次「定位」。', 9000); }
   }, 20000);
@@ -431,7 +455,7 @@ function onGpsError(err) {
   if (err.code === 1) {
     toast('定位權限被拒絕。iPhone：設定 → 隱私權與安全性 → 定位服務 →「Safari 網站」選「使用 App 期間」；Android：瀏覽器的網站設定允許位置。', 10000);
     gpsStatus(`定位被拒絕（${detail}）`);
-    navigator.geolocation.clearWatch(watchId); watchId = null; clearTimeout(gpsDog); setFollow(0);
+    stopWatch(); clearTimeout(gpsDog); setFollow(0);
   } else if (!fix) {
     gpsStatus(err.code === 3 ? `等不到位置，持續嘗試中（${detail}）` : `無法取得位置，持續嘗試中（${detail}）`);
     toast('還收不到 GPS 訊號，請到空曠處稍候…');

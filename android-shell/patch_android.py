@@ -1,0 +1,27 @@
+"""Run after `npx cap add android`: location permissions and the app icon."""
+import glob, os, shutil, sys
+
+root = os.path.dirname(os.path.abspath(__file__))
+main = os.path.join(root, 'android', 'app', 'src', 'main')
+
+mf = os.path.join(main, 'AndroidManifest.xml')
+s = open(mf, encoding='utf-8').read()
+add = ''
+for perm in ('ACCESS_COARSE_LOCATION', 'ACCESS_FINE_LOCATION', 'POST_NOTIFICATIONS'):
+    if perm not in s:
+        add += '    <uses-permission android:name="android.permission.%s" />\n' % perm
+if 'hardware.location.gps' not in s:
+    add += '    <uses-feature android:name="android.hardware.location.gps" />\n'
+if '</manifest>' not in s:
+    sys.exit('AndroidManifest.xml has no closing tag')
+open(mf, 'w', encoding='utf-8', newline='\n').write(s.replace('</manifest>', add + '</manifest>'))
+
+# plain PNG icons; the adaptive-icon definitions would otherwise keep the default picture
+res = os.path.join(main, 'res')
+shutil.rmtree(os.path.join(res, 'mipmap-anydpi-v26'), ignore_errors=True)
+icon = os.path.join(root, '..', 'icons', 'yushan-192.png')
+n = 0
+for d in glob.glob(os.path.join(res, 'mipmap-*')):
+    for name in ('ic_launcher.png', 'ic_launcher_round.png', 'ic_launcher_foreground.png'):
+        shutil.copyfile(icon, os.path.join(d, name)); n += 1
+print('manifest additions:\n' + add + 'icons written: %d' % n)
