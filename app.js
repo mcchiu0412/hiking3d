@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v20'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v21'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -360,7 +360,7 @@ window._drawGhost = drawGhost;
 
 /* ---------- summit names in real view: the nearest few named peaks that are on screen and not behind a ridge ---------- */
 const peaks = { list: null, asked: false, sel: [], key: '', at: 0 };
-const PEAK_MAX = 6, PEAK_RANGE = 40000, PEAK_NEAR = 80;
+const PEAK_MAX = 6, PEAK_RANGE = 40000, PEAK_NEAR = 80, PEAK_MIN_H = 1000;
 function loadPeaks() { // [[lon, lat, height or 0, name]], from OpenStreetMap
   if (peaks.asked) return;
   peaks.asked = true;
@@ -387,6 +387,7 @@ function pickPeaks(m, W, H, cam) {
   for (const [d, p] of cand) {
     const g = demSample(p[0], p[1], HID_Z, 1);
     if (!p[2] && g == null) continue; // height not known yet
+    if ((p[2] || g) < PEAK_MIN_H) continue; // listed height, or the terrain's where none is listed
     const e = Math.max(p[2] || 0, g != null ? g : 0);
     const mc = maplibregl.MercatorCoordinate.fromLngLat([p[0], p[1]], e);
     const s = projectPt(m, mc.x, mc.y, mc.z, W, H);
