@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v26'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v27'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -86,7 +86,7 @@ function toast(msg, ms = 3500) {
 const style = {
   version: 8,
   sources: {
-    dem: { type: 'raster-dem', tiles: [DEM_URL], tileSize: 256, maxzoom: DEM_MAXZ, encoding: 'terrarium', attribution: '地形：AWS Terrain Tiles、山名：© OpenStreetMap 貢獻者' },
+    dem: { type: 'raster-dem', tiles: [DEM_URL], tileSize: 256, maxzoom: DEM_MAXZ, encoding: 'terrarium', attribution: '地形：AWS Terrain Tiles、山名、山屋、營地：© OpenStreetMap 貢獻者' },
   },
   transition: { duration: 0, delay: 0 }, // paint changes apply at once; a fade left the cached ground textures half-way
   layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#dfe6dc' } }],
@@ -224,12 +224,16 @@ function drawGhost(matrix) {
 }
 window._drawGhost = drawGhost;
 
-/* ---------- summit names in real view: the nearest few named peaks that are on screen and not behind a ridge ---------- */
+/* ---------- names in real view: the nearest few named peaks, huts and camps that are on screen and not behind a ridge ---------- */
 const peaks = { list: null, asked: null, sel: [], key: '', at: 0 };
-const PEAK_MAX = 6, PEAK_RANGE = 40000, PEAK_NEAR = 80, PEAK_MIN_H = 1000;
-function loadPeaks() { // [[lon, lat, height or 0, name]], from OpenStreetMap
+const PEAK_RANGE = 40000, PEAK_NEAR = 80;
+// by kind: 0 peak, 1 hut, 2 camp. Huts and camps share one allowance, and only the high ones count.
+const KIND_MAX = [6, 4, 4], KIND_RANGE = [40000, 15000, 15000], KIND_MIN_H = [1000, 1000, 2000];
+const KIND_COL = [['#b71c1c', '#7f0000'], ['#0d47a1', '#0b3270'], ['#1b5e20', '#124116']], KIND_WORD = ['山峰', '山屋', '營地'];
+function loadPeaks() { // [[lon, lat, height or 0, name, kind]], from OpenStreetMap; peaks have no kind
   if (peaks.asked) return peaks.asked;
-  peaks.asked = fetch('peaks.json').then((r) => r.json()).then((a) => { peaks.list = a; peaks.key = ''; map.triggerRepaint(); })
+  const huts = fetch('huts.json').then((r) => r.json()).catch(() => []);
+  peaks.asked = fetch('peaks.json').then((r) => r.json()).then((a) => huts.then((h) => { peaks.list = a.concat(h); peaks.key = ''; map.triggerRepaint(); }))
     .catch(() => { setTimeout(() => { peaks.asked = null; }, 30000); });
   return peaks.asked;
 }
@@ -248,13 +252,16 @@ function pickPeaks(m, W, H, cam) {
     cand.push([d, p]);
   }
   cand.sort((a, b) => a[0] - b[0]);
-  const sel = [];
+  const sel = [], n = [0, 0];
   let checked = 0;
   for (const [d, p] of cand) {
-    const g = demSample(p[0], p[1], HID_Z, 1);
+    const kind = p[4] || 0, grp = kind ? 1 : 0;
+    if (n[grp] >= KIND_MAX[kind] || d > KIND_RANGE[kind]) continue;
+    const g = demSample(p[0], p[1], HID_Z, kind ? 0 : 1);
     if (!p[2] && g == null) continue; // height not known yet
-    if ((p[2] || g) < PEAK_MIN_H) continue; // listed height, or the terrain's where none is listed
-    const e = Math.max(p[2] || 0, g != null ? g : 0);
+    if ((p[2] || g) < KIND_MIN_H[kind]) continue; // listed height, or the terrain's where none is listed
+    // a summit is the highest point around; a hut or a camp sits on the ground as drawn
+    const e = kind ? (g != null ? g : p[2]) : Math.max(p[2] || 0, g != null ? g : 0);
     const mc = maplibregl.MercatorCoordinate.fromLngLat([p[0], p[1]], e);
     const s = projectPt(m, mc.x, mc.y, mc.z, W, H);
     if (!s || s[0] < 0 || s[0] > W || s[1] < 0 || s[1] > H) continue;
@@ -269,8 +276,10 @@ function pickPeaks(m, W, H, cam) {
       if (h != null && h > e + (cam.alt - e) * t + 15) hidden = true;
     }
     if (hidden) continue;
-    sel.push({ x: mc.x, y: mc.y, z: mc.z, name: p[3], sub: (p[2] ? p[2] + ' m・' : '') + (d < 1000 ? Math.round(d / 10) * 10 + ' m' : (d / 1000).toFixed(1) + ' km') });
-    if (sel.length >= PEAK_MAX) break;
+    const h = p[2] || (kind && g != null ? Math.round(g / 10) * 10 : 0);
+    sel.push({ x: mc.x, y: mc.y, z: mc.z, kind, name: p[3], sub: (h ? h + ' m・' : '') + (d < 1000 ? Math.round(d / 10) * 10 + ' m' : (d / 1000).toFixed(1) + ' km') });
+    n[grp]++;
+    if (n[0] >= KIND_MAX[0] && n[1] >= KIND_MAX[1]) break;
   }
   return sel;
 }
@@ -304,18 +313,30 @@ function drawPeaks(ctx, m, W, H, cam) {
     if (!found) continue; // no room left for this name
     boxes.push([x, top, w, s, p]);
   }
-  for (const [x, top, , s] of boxes) { // all the pointers first, so none runs across a name
+  for (const [x, top, , s, p] of boxes) { // all the pointers first, so none runs across a name
+    const col = KIND_COL[p.kind][0];
     ctx.strokeStyle = 'rgba(255,255,255,0.95)'; ctx.lineWidth = 3.5;
     ctx.beginPath(); ctx.moveTo(s[0], s[1]); ctx.lineTo(x, top + 38); ctx.stroke();
-    ctx.strokeStyle = '#b71c1c'; ctx.lineWidth = 1.5;
+    ctx.strokeStyle = col; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.moveTo(s[0], s[1]); ctx.lineTo(x, top + 38); ctx.stroke();
-    ctx.fillStyle = '#b71c1c'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(s[0], s[1], 4, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = col; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+    ctx.beginPath();
+    const X = s[0], Y = s[1];
+    if (p.kind === 1) { // hut: a house with a door
+      ctx.moveTo(X, Y - 11); ctx.lineTo(X + 11, Y - 1); ctx.lineTo(X + 8, Y - 1); ctx.lineTo(X + 8, Y + 8);
+      ctx.lineTo(X - 8, Y + 8); ctx.lineTo(X - 8, Y - 1); ctx.lineTo(X - 11, Y - 1); ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#fff'; ctx.fillRect(X - 2.5, Y + 1, 5, 7);
+    } else if (p.kind === 2) { // camp: a tent with its opening
+      ctx.moveTo(X, Y - 10); ctx.lineTo(X + 12, Y + 8); ctx.lineTo(X - 12, Y + 8); ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.moveTo(X, Y - 1); ctx.lineTo(X + 4.5, Y + 8); ctx.lineTo(X - 4.5, Y + 8); ctx.closePath(); ctx.fill();
+    } else { ctx.arc(X, Y, 4, 0, 2 * Math.PI); ctx.fill(); ctx.stroke(); }
   }
   ctx.strokeStyle = 'rgba(255,255,255,0.95)'; ctx.lineWidth = 4;
   for (const [x, top, , , p] of boxes) {
     ctx.font = '700 16px ' + F;
-    ctx.strokeText(p.name, x, top + 16); ctx.fillStyle = '#7f0000'; ctx.fillText(p.name, x, top + 16);
+    ctx.strokeText(p.name, x, top + 16); ctx.fillStyle = KIND_COL[p.kind][1]; ctx.fillText(p.name, x, top + 16);
     ctx.font = '600 12px ' + F;
     ctx.strokeText(p.sub, x, top + 32); ctx.fillStyle = '#222'; ctx.fillText(p.sub, x, top + 32);
   }
@@ -1143,7 +1164,7 @@ async function runSearch() {
   if (peaks.list) {
     const hits = peaks.list.filter((p) => p[3].includes(q));
     hits.sort((x, y) => (y[3] === q) - (x[3] === q) || y[2] - x[2]);
-    for (const p of hits.slice(0, 8)) { searchRow(p[3], '山峰' + (p[2] ? '・' + p[2] + ' m' : ''), [p[0], p[1]]); found++; }
+    for (const p of hits.slice(0, 8)) { searchRow(p[3], KIND_WORD[p[4] || 0] + (p[2] ? '・' + p[2] + ' m' : ''), [p[0], p[1]]); found++; }
   }
   note.textContent = '搜尋地名中…';
   try {
