@@ -1,8 +1,8 @@
 // Service worker: app shell + map tiles, so the app works without signal.
-const SHELL = 'shell-v6';
+const SHELL = 'shell-v7';
 const TILES = 'tiles-v1'; // must match TILE_CACHE in app.js
 const SHELL_FILES = [
-  './', 'index.html', 'style.css', 'app.js', 'team.js', 'manifest.webmanifest',
+  './', 'index.html', 'style.css', 'app.js', 'team.js', 'manifest.webmanifest', 'peaks.json',
   'vendor/maplibre-gl.js', 'vendor/maplibre-gl.css', 'vendor/qrcode.js',
   'icons/yushan-180.png', 'icons/yushan-192.png', 'icons/yushan-512.png',
 ];

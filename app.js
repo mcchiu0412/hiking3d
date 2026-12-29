@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v19'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v20'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -86,7 +86,7 @@ function toast(msg, ms = 3500) {
 const style = {
   version: 8,
   sources: {
-    dem: { type: 'raster-dem', tiles: [DEM_URL], tileSize: 256, maxzoom: DEM_MAXZ, encoding: 'terrarium', attribution: '地形：AWS Terrain Tiles' },
+    dem: { type: 'raster-dem', tiles: [DEM_URL], tileSize: 256, maxzoom: DEM_MAXZ, encoding: 'terrarium', attribution: '地形：AWS Terrain Tiles、山名：© OpenStreetMap 貢獻者' },
   },
   transition: { duration: 0, delay: 0 }, // paint changes apply at once; a fade left the cached ground textures half-way
   layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#dfe6dc' } }],
@@ -229,7 +229,7 @@ function demTile(z, x, y) {
       ctx.drawImage(img, 0, 0, 256, 256);
       t.data = ctx.getImageData(0, 0, 256, 256).data;
       dem.version++;
-      if (seeThrough) map.triggerRepaint();
+      if (seeThrough || real.on) map.triggerRepaint();
     } catch (e) { t.failed = Date.now(); }
   };
   img.onerror = () => { t.failed = Date.now(); };
@@ -312,11 +312,12 @@ function drawGhost(matrix) {
   }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, W, H);
-  if (!(seeThrough && is3d)) return;
   const m = matrix.length ? matrix : (matrix.defaultProjectionData && matrix.defaultProjectionData.mainMatrix); // takes mercator 0..1 coordinates
   if (!m) return;
-  // refresh the hidden/visible flags when the camera has moved or more elevation data has arrived
   const cl = map.transform.getCameraLngLat(), cam = { lon: cl.lng, lat: cl.lat, alt: map.transform.getCameraAltitude() };
+  if (real.on) drawPeaks(ctx, m, W, H, cam);
+  if (!(seeThrough && is3d)) return;
+  // refresh the hidden/visible flags when the camera has moved or more elevation data has arrived
   const camKey = cam.lon.toFixed(4) + ',' + cam.lat.toFixed(4) + ',' + Math.round(cam.alt / 5) + ',' + dem.version;
   if (camKey !== ghost.camKey) {
     const now = performance.now();
@@ -356,6 +357,94 @@ function drawGhost(matrix) {
   ctx.setLineDash([]);
 }
 window._drawGhost = drawGhost;
+
+/* ---------- summit names in real view: the nearest few named peaks that are on screen and not behind a ridge ---------- */
+const peaks = { list: null, asked: false, sel: [], key: '', at: 0 };
+const PEAK_MAX = 6, PEAK_RANGE = 40000, PEAK_NEAR = 80;
+function loadPeaks() { // [[lon, lat, height or 0, name]], from OpenStreetMap
+  if (peaks.asked) return;
+  peaks.asked = true;
+  fetch('peaks.json').then((r) => r.json()).then((a) => { peaks.list = a; peaks.key = ''; map.triggerRepaint(); })
+    .catch(() => { setTimeout(() => { peaks.asked = false; }, 30000); });
+}
+function projectPt(m, x, y, z, W, H) {
+  const cw = m[3] * x + m[7] * y + m[11] * z + m[15];
+  if (cw <= 1e-6) return null;
+  return [((m[0] * x + m[4] * y + m[8] * z + m[12]) / cw * 0.5 + 0.5) * W, (0.5 - (m[1] * x + m[5] * y + m[9] * z + m[13]) / cw * 0.5) * H];
+}
+function pickPeaks(m, W, H, cam) {
+  const kx = RAD * EARTH_R * Math.cos(cam.lat * RAD), ky = RAD * EARTH_R;
+  const dLat = PEAK_RANGE / ky, dLon = PEAK_RANGE / kx, cand = [];
+  for (const p of peaks.list) {
+    if (Math.abs(p[1] - cam.lat) > dLat || Math.abs(p[0] - cam.lon) > dLon) continue;
+    const d = Math.hypot((p[0] - cam.lon) * kx, (p[1] - cam.lat) * ky);
+    if (d > PEAK_RANGE || d < PEAK_NEAR) continue;
+    cand.push([d, p]);
+  }
+  cand.sort((a, b) => a[0] - b[0]);
+  const sel = [];
+  let checked = 0;
+  for (const [d, p] of cand) {
+    const g = demSample(p[0], p[1], HID_Z, 1);
+    if (!p[2] && g == null) continue; // height not known yet
+    const e = Math.max(p[2] || 0, g != null ? g : 0);
+    const mc = maplibregl.MercatorCoordinate.fromLngLat([p[0], p[1]], e);
+    const s = projectPt(m, mc.x, mc.y, mc.z, W, H);
+    if (!s || s[0] < 0 || s[0] > W || s[1] < 0 || s[1] > H) continue;
+    if (++checked > 60) break;
+    // is there ground above the line of sight between the camera and the summit?
+    const steps = Math.max(6, Math.min(40, Math.round(d / 150)));
+    let hidden = false;
+    for (let i = 1; i < steps && !hidden; i++) {
+      const t = i / steps; // 0 at the summit, 1 at the camera
+      if (t * d < 200 || (1 - t) * d < 200) continue;
+      const h = demSample(p[0] + (cam.lon - p[0]) * t, p[1] + (cam.lat - p[1]) * t, HID_Z, 0);
+      if (h != null && h > e + (cam.alt - e) * t + 15) hidden = true;
+    }
+    if (hidden) continue;
+    sel.push({ x: mc.x, y: mc.y, z: mc.z, name: p[3], sub: (p[2] ? p[2] + ' m・' : '') + (d < 1000 ? Math.round(d / 10) * 10 + ' m' : (d / 1000).toFixed(1) + ' km') });
+    if (sel.length >= PEAK_MAX) break;
+  }
+  return sel;
+}
+function drawPeaks(ctx, m, W, H, cam) {
+  if (!peaks.list) { loadPeaks(); return; }
+  const now = performance.now();
+  const key = [cam.lon.toFixed(4), cam.lat.toFixed(4), Math.round(cam.alt / 5), Math.round(map.getBearing() / 2), Math.round(map.getPitch() / 2), W, H, dem.version].join();
+  if (key !== peaks.key) {
+    if (now - peaks.at > 300) { peaks.key = key; peaks.at = now; peaks.sel = pickPeaks(m, W, H, cam); }
+    else { clearTimeout(peaks.again); peaks.again = setTimeout(() => map.triggerRepaint(), 320); }
+  }
+  const F = 'system-ui, -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif';
+  const boxes = [];
+  ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.lineJoin = 'round'; ctx.setLineDash([]);
+  for (const p of peaks.sel) { // nearest first, so a nearer name keeps the lower place
+    const s = projectPt(m, p.x, p.y, p.z, W, H);
+    if (!s || s[0] < -50 || s[0] > W + 50 || s[1] < 0 || s[1] > H + 50) continue;
+    ctx.font = '700 16px ' + F;
+    const w = Math.max(ctx.measureText(p.name).width, 70) + 10;
+    const x = Math.max(w / 2 + (real.hover ? 92 : 4), Math.min(W - w / 2 - 74, s[0])); // keep clear of the height lever and the buttons
+    let top = s[1] - 62;
+    for (let n = 0; n < 8 && boxes.some((b) => Math.abs(b[0] - x) < (b[2] + w) / 2 && Math.abs(b[1] - top) < 38); n++) top -= 38;
+    if (top < 4) top = 4;
+    boxes.push([x, top, w, s, p]);
+  }
+  for (const [x, top, , s] of boxes) { // all the pointers first, so none runs across a name
+    ctx.strokeStyle = 'rgba(255,255,255,0.95)'; ctx.lineWidth = 3.5;
+    ctx.beginPath(); ctx.moveTo(s[0], s[1]); ctx.lineTo(x, top + 38); ctx.stroke();
+    ctx.strokeStyle = '#b71c1c'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(s[0], s[1]); ctx.lineTo(x, top + 38); ctx.stroke();
+    ctx.fillStyle = '#b71c1c'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(s[0], s[1], 4, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+  }
+  ctx.strokeStyle = 'rgba(255,255,255,0.95)'; ctx.lineWidth = 4;
+  for (const [x, top, , , p] of boxes) {
+    ctx.font = '700 16px ' + F;
+    ctx.strokeText(p.name, x, top + 16); ctx.fillStyle = '#7f0000'; ctx.fillText(p.name, x, top + 16);
+    ctx.font = '600 12px ' + F;
+    ctx.strokeText(p.sub, x, top + 32); ctx.fillStyle = '#222'; ctx.fillText(p.sub, x, top + 32);
+  }
+}
 
 /* ---------- position, compass, follow ---------- */
 let fix = null;          // { p:[lon,lat], alt, acc, spd, t }
