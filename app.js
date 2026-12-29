@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v28'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v29'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -86,7 +86,7 @@ function toast(msg, ms = 3500) {
 const style = {
   version: 8,
   sources: {
-    dem: { type: 'raster-dem', tiles: [DEM_URL], tileSize: 256, maxzoom: DEM_MAXZ, encoding: 'terrarium', attribution: '地形：AWS Terrain Tiles、山名、山屋、營地：© OpenStreetMap 貢獻者' },
+    dem: { type: 'raster-dem', tiles: [DEM_URL], tileSize: 256, maxzoom: DEM_MAXZ, encoding: 'terrarium', attribution: '地形：AWS Terrain Tiles、山名、山屋、營地、水源：© OpenStreetMap 貢獻者（水源僅供參考，可能乾涸）' },
   },
   transition: { duration: 0, delay: 0 }, // paint changes apply at once; a fade left the cached ground textures half-way
   layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#dfe6dc' } }],
@@ -228,10 +228,10 @@ window._drawGhost = drawGhost;
 /* ---------- names in real view: the nearest few named peaks, huts and camps that are on screen and not behind a ridge ---------- */
 const peaks = { list: null, asked: null, sel: [], key: '', at: 0 };
 const PEAK_RANGE = 40000, PEAK_NEAR = 80;
-// by kind: 0 peak, 1 hut, 2 camp. Huts and camps share one allowance, and only the high ones count.
-const KIND_MAX = [6, 4, 4], KIND_RANGE = [40000, 15000, 15000], KIND_MIN_H = [1000, 1000, 2000];
-const FLAT_MAX = 10, FLAT_RANGE = 30000, FLAT_MIN_ZOOM = 11.5; // huts and camps on the ordinary map
-const KIND_COL = [['#b71c1c', '#7f0000'], ['#0d47a1', '#0b3270'], ['#1b5e20', '#124116']], KIND_WORD = ['山峰', '山屋', '營地'];
+// by kind: 0 peak, 1 hut, 2 camp, 3 water. Huts and camps share one allowance, and only the high ones count.
+const KIND_MAX = [6, 4, 4, 4], KIND_RANGE = [40000, 15000, 15000, 8000], KIND_MIN_H = [1000, 1000, 2000, 1000], KIND_GRP = [0, 1, 1, 2];
+const FLAT_MAX = 14, FLAT_RANGE = 30000, FLAT_MIN_ZOOM = 11.5; // huts and camps on the ordinary map
+const KIND_COL = [['#b71c1c', '#7f0000'], ['#0d47a1', '#0b3270'], ['#1b5e20', '#124116'], ['#00838f', '#005f69']], KIND_WORD = ['山峰', '山屋', '營地', '水源'];
 function loadPeaks() { // [[lon, lat, height or 0, name, kind]], from OpenStreetMap; peaks have no kind
   if (peaks.asked) return peaks.asked;
   const huts = fetch('huts.json').then((r) => r.json()).catch(() => []);
@@ -256,10 +256,10 @@ function pickPeaks(m, W, H, cam0, flat) {
     cand.push([d, p]);
   }
   cand.sort((a, b) => a[0] - b[0]);
-  const sel = [], n = [0, 0];
+  const sel = [], n = [0, 0, 0];
   let checked = 0;
   for (const [d, p] of cand) {
-    const kind = p[4] || 0, grp = kind ? 1 : 0;
+    const kind = p[4] || 0, grp = KIND_GRP[kind];
     if (!flat && (n[grp] >= KIND_MAX[kind] || d > KIND_RANGE[kind])) continue;
     const g = demSample(p[0], p[1], HID_Z, kind ? 0 : 1);
     if (!p[2] && g == null) continue; // height not known yet
@@ -290,7 +290,7 @@ function pickPeaks(m, W, H, cam0, flat) {
     const h = p[2] || (kind && g != null ? Math.round(g / 10) * 10 : 0);
     sel.push({ x: mc.x, y: mc.y, z: mc.z, kind, name: p[3], sub: (h ? h + ' m・' : '') + (d < 1000 ? Math.round(d / 10) * 10 + ' m' : (d / 1000).toFixed(1) + ' km') });
     n[grp]++;
-    if (n[0] >= KIND_MAX[0] && n[1] >= KIND_MAX[1]) break;
+    if (n[0] >= KIND_MAX[0] && n[1] >= KIND_MAX[1] && n[2] >= KIND_MAX[3]) break;
   }
   return sel;
 }
@@ -308,6 +308,8 @@ function drawPeaks(ctx, m, W, H, cam, flat) {
   for (const p of peaks.sel) { // nearest first, so a nearer name keeps the lower place
     const s = projectPt(m, p.x, p.y, p.z, W, H);
     if (!s || s[0] < -50 || s[0] > W + 50 || s[1] < 0 || s[1] > H + 50) continue;
+    // on the ordinary map a water point without a name of its own is only a drop: the word would be the same everywhere
+    if (flat && p.kind === 3 && p.name === '水源') { boxes.push([s[0], s[1] - 38, 20, s, p, true]); continue; }
     ctx.font = '700 16px ' + F;
     const w = Math.max(ctx.measureText(p.name).width, 70) + 10;
     const xMin = w / 2 + (real.on ? 92 : 4), xMax = W - w / 2 - 74; // keep clear of the height lever and the buttons
@@ -342,10 +344,16 @@ function drawPeaks(ctx, m, W, H, cam, flat) {
       ctx.moveTo(X, Y - 10); ctx.lineTo(X + 12, Y + 8); ctx.lineTo(X - 12, Y + 8); ctx.closePath();
       ctx.fill(); ctx.stroke();
       ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.moveTo(X, Y - 1); ctx.lineTo(X + 4.5, Y + 8); ctx.lineTo(X - 4.5, Y + 8); ctx.closePath(); ctx.fill();
+    } else if (p.kind === 3) { // water: a drop
+      ctx.moveTo(X, Y - 12); ctx.bezierCurveTo(X + 3, Y - 6, X + 8, Y - 2, X + 8, Y + 2);
+      ctx.arc(X, Y + 2, 8, 0, Math.PI); ctx.bezierCurveTo(X - 8, Y - 2, X - 3, Y - 6, X, Y - 12); ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.arc(X, Y + 2, 4.5, 0.15 * Math.PI, 0.6 * Math.PI); ctx.stroke();
     } else { ctx.arc(X, Y, 4, 0, 2 * Math.PI); ctx.fill(); ctx.stroke(); }
   }
   ctx.strokeStyle = 'rgba(255,255,255,0.95)'; ctx.lineWidth = 4;
-  for (const [x, top, , , p] of boxes) {
+  for (const [x, top, , , p, bare] of boxes) {
+    if (bare) continue;
     ctx.font = '700 16px ' + F;
     ctx.strokeText(p.name, x, top + 16); ctx.fillStyle = KIND_COL[p.kind][1]; ctx.fillText(p.name, x, top + 16);
     ctx.font = '600 12px ' + F;
