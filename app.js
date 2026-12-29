@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v43'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v44'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -104,7 +104,10 @@ const TINT = { off: null, g1: ['green', 0.3], g2: ['green', 0.5], p1: ['photo', 
 let tintPref = store.get('tint', 'g1');
 if (!(tintPref in TINT)) tintPref = 'g1';
 style.layers.push({ id: 'tint-green', type: 'background', layout: { visibility: 'none' }, paint: { 'background-color': '#6cc04a', 'background-opacity': 0.3 } });
-style.layers.push({ id: 'tint-photo', type: 'raster', source: 'photo', layout: { visibility: 'none' }, paint: { 'raster-opacity': 0.4, 'raster-saturation': 0.5, 'raster-fade-duration': 0 } });
+// its own source, limited to level 15: enough for a colour wash, and the same levels the offline download saves
+const TINT_MAXZ = 15;
+style.sources.phototint = { type: 'raster', tiles: [BASES.photo.url], tileSize: 256, maxzoom: TINT_MAXZ, attribution: BASES.photo.attr };
+style.layers.push({ id: 'tint-photo', type: 'raster', source: 'phototint', layout: { visibility: 'none' }, paint: { 'raster-opacity': 0.4, 'raster-saturation': 0.5, 'raster-fade-duration': 0 } });
 function applyTint() {
   const t = TINT[tintPref];
   const photo = t && t[0] === 'photo' && activeBase !== 'photo'; // pointless on top of the photo itself
@@ -634,7 +637,7 @@ function realTileZoom(centerZoom, dist2d, distZ, distCenter) {
   return centerZoom - 1 + Math.log2(distCenter / Math.max(Math.hypot(dist2d, distZ), distCenter / 8));
 }
 function setTileZoomFn(fn) {
-  for (const id of Object.keys(BASES).concat(['dem', 'dem2', 'trails', 'roads', 'route', 'rec'])) {
+  for (const id of Object.keys(BASES).concat(['phototint', 'dem', 'dem2', 'trails', 'roads', 'route', 'rec'])) {
     const s = map.getSource(id);
     if (s) s.calculateTileZoom = fn;
   }
@@ -1148,11 +1151,12 @@ async function download(b) {
   if (dlBusy) return;
   const base = BASES[activeBase];
   const zmax = Math.min(+$('dl-zoom').value, base.maxzoom);
-  const urls = listTiles(b, base.url, 7, zmax).concat(listTiles(b, DEM_URL, 6, DEM_MAXZ));
+  const withPhoto = !!TINT[tintPref] && TINT[tintPref][0] === 'photo' && activeBase !== 'photo'; // the ground colour layer
+  const urls = listTiles(b, base.url, 7, zmax).concat(listTiles(b, DEM_URL, 6, DEM_MAXZ), withPhoto ? listTiles(b, BASES.photo.url, 7, Math.min(zmax, TINT_MAXZ)) : []);
   const status = $('dl-status');
   if (urls.length > 8000) { status.textContent = `範圍太大（${urls.length} 張圖磚）。請放大地圖縮小範圍，或降低「最細層級」。`; return; }
   if (!('caches' in window)) { status.textContent = '這個瀏覽器不支援離線儲存（需以 HTTPS 開啟）。'; return; }
-  if (!confirm(`將下載 ${urls.length} 張圖磚（${base.name}＋地形），約 ${Math.max(1, Math.round(urls.length * 0.04))} MB。要開始嗎？`)) return;
+  if (!confirm(`將下載 ${urls.length} 張圖磚（${base.name}＋地形${withPhoto ? '＋衛星影像色' : ''}），約 ${Math.max(1, Math.round(urls.length * 0.04))} MB。要開始嗎？`)) return;
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   dlBusy = true; dlAbort = false;
   const prog = $('dl-prog');
