@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v29'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v30'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -229,7 +229,7 @@ window._drawGhost = drawGhost;
 const peaks = { list: null, asked: null, sel: [], key: '', at: 0 };
 const PEAK_RANGE = 40000, PEAK_NEAR = 80;
 // by kind: 0 peak, 1 hut, 2 camp, 3 water. Huts and camps share one allowance, and only the high ones count.
-const KIND_MAX = [6, 4, 4, 4], KIND_RANGE = [40000, 15000, 15000, 8000], KIND_MIN_H = [1000, 1000, 2000, 1000], KIND_GRP = [0, 1, 1, 2];
+const KIND_MAX = [6, 4, 4, 4], KIND_RANGE = [40000, 15000, 15000, 8000], KIND_MIN_H = [1000, 1000, 2000, 500], KIND_GRP = [0, 1, 1, 2];
 const FLAT_MAX = 14, FLAT_RANGE = 30000, FLAT_MIN_ZOOM = 11.5; // huts and camps on the ordinary map
 const KIND_COL = [['#b71c1c', '#7f0000'], ['#0d47a1', '#0b3270'], ['#1b5e20', '#124116'], ['#00838f', '#005f69']], KIND_WORD = ['山峰', '山屋', '營地', '水源'];
 function loadPeaks() { // [[lon, lat, height or 0, name, kind]], from OpenStreetMap; peaks have no kind
@@ -273,7 +273,7 @@ function pickPeaks(m, W, H, cam0, flat) {
     if (++checked > 60) break;
     if (flat) {
       const hh = p[2] || (g != null ? Math.round(g / 10) * 10 : 0);
-      sel.push({ x: mc.x, y: mc.y, z: mc.z, kind, name: p[3], sub: hh ? hh + ' m' : '' });
+      sel.push({ x: mc.x, y: mc.y, z: mc.z, kind, water: p[5], name: p[3], sub: (hh ? hh + ' m' : '') + (p[5] ? '・有取水點' : '') });
       if (sel.length >= FLAT_MAX) break;
       continue;
     }
@@ -288,7 +288,7 @@ function pickPeaks(m, W, H, cam0, flat) {
     }
     if (hidden) continue;
     const h = p[2] || (kind && g != null ? Math.round(g / 10) * 10 : 0);
-    sel.push({ x: mc.x, y: mc.y, z: mc.z, kind, name: p[3], sub: (h ? h + ' m・' : '') + (d < 1000 ? Math.round(d / 10) * 10 + ' m' : (d / 1000).toFixed(1) + ' km') });
+    sel.push({ x: mc.x, y: mc.y, z: mc.z, kind, water: p[5], name: p[3], sub: (p[5] ? '有取水點・' : '') + (h ? h + ' m・' : '') + (d < 1000 ? Math.round(d / 10) * 10 + ' m' : (d / 1000).toFixed(1) + ' km') });
     n[grp]++;
     if (n[0] >= KIND_MAX[0] && n[1] >= KIND_MAX[1] && n[2] >= KIND_MAX[3]) break;
   }
@@ -340,6 +340,13 @@ function drawPeaks(ctx, m, W, H, cam, flat) {
       ctx.lineTo(X - 8, Y + 8); ctx.lineTo(X - 8, Y - 1); ctx.lineTo(X - 11, Y - 1); ctx.closePath();
       ctx.fill(); ctx.stroke();
       ctx.fillStyle = '#fff'; ctx.fillRect(X - 2.5, Y + 1, 5, 7);
+      if (p.water) { // a small drop beside the house: water can be drawn here
+        const x = X + 13, y = Y - 8;
+        ctx.fillStyle = KIND_COL[3][0]; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.beginPath();
+        ctx.moveTo(x, y - 8); ctx.bezierCurveTo(x + 2, y - 4, x + 5, y - 1, x + 5, y + 1.5);
+        ctx.arc(x, y + 1.5, 5, 0, Math.PI); ctx.bezierCurveTo(x - 5, y - 1, x - 2, y - 4, x, y - 8); ctx.closePath();
+        ctx.fill(); ctx.stroke();
+      }
     } else if (p.kind === 2) { // camp: a tent with its opening
       ctx.moveTo(X, Y - 10); ctx.lineTo(X + 12, Y + 8); ctx.lineTo(X - 12, Y + 8); ctx.closePath();
       ctx.fill(); ctx.stroke();
@@ -1183,7 +1190,7 @@ async function runSearch() {
   if (peaks.list) {
     const hits = peaks.list.filter((p) => p[3].includes(q));
     hits.sort((x, y) => (y[3] === q) - (x[3] === q) || y[2] - x[2]);
-    for (const p of hits.slice(0, 8)) { searchRow(p[3], KIND_WORD[p[4] || 0] + (p[2] ? '・' + p[2] + ' m' : ''), [p[0], p[1]]); found++; }
+    for (const p of hits.slice(0, 8)) { searchRow(p[3], KIND_WORD[p[4] || 0] + (p[2] ? '・' + p[2] + ' m' : '') + (p[5] ? '・有取水點' : ''), [p[0], p[1]]); found++; }
   }
   note.textContent = '搜尋地名中…';
   try {
