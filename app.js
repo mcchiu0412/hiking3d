@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v25'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v26'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -594,7 +594,7 @@ function setRealView(on) {
 let birdOn = false; // summit names stay on after bird's-eye until the map is flattened or the position button is pressed
 function birdseye() {
   setRealView(false);
-  birdOn = true;
+  birdOn = true; fitSeq++; // cancels a pending re-framing
   if (!is3d) set3d(true, false);
   const c = viewPos() || map.getCenter().toArray();
   let brg = map.getBearing();
@@ -1101,7 +1101,22 @@ let searchSeq = 0;
 function goPlace(p) {
   openSheet(''); setRealView(false); setFollow(0);
   setSim(p);
-  map.flyTo({ center: p, zoom: Math.max(map.getZoom(), 14), duration: 1200 });
+  const cam = { center: p, zoom: Math.max(map.getZoom(), 14), bearing: map.getBearing(), pitch: map.getPitch() };
+  const seq = ++fitSeq;
+  map.flyTo(Object.assign({ duration: 1200 }, cam));
+  // Same trouble as in fitRoute: the terrain under a far-away place arrives after the move, and the camera is then
+  // left at its old height, which from the plains to a high mountain means inside the mountain (a screen of grey
+  // stripes). Set the view again, at the place's true height, once the terrain is there.
+  const again = () => {
+    if (seq !== fitSeq || real.on || follow) return;
+    let g = terrainEle(p[0], p[1]);
+    if (g == null) g = demSample(p[0], p[1], DEM_MAXZ, 0);
+    if (g == null || !is3d) { map.jumpTo(cam); return; }
+    map.setCenterClampedToGround(false);
+    map.jumpTo(Object.assign({ elevation: g }, cam));
+    map.setCenterClampedToGround(true);
+  };
+  setTimeout(() => map.once('idle', () => { again(); setTimeout(again, 1500); setTimeout(again, 4000); }), 1300);
 }
 function searchRow(name, sub, p) {
   const b = document.createElement('button');
@@ -1152,7 +1167,7 @@ $('search-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.pr
 
 $('b-loc').addEventListener('click', () => {
   ensureCompass(); ensureAudio(); startGps();
-  setRealView(false); birdOn = false;
+  setRealView(false); birdOn = false; fitSeq++;
   if (sim || picking) setSim(null);
   setFollow(follow === 1 ? 2 : 1);
   if (!fix) toast('定位中…');

@@ -195,3 +195,30 @@ body.real .maplibregl-ctrl-scale { display: none; } /* a scale bar means nothing
 .srow b { display: block; font-size: 15.5px; color: #16241d; }
 .srow span { display: block; font-size: 12.5px; color: #5b6b63; margin-top: 2px; }
 #search-note { font-size: 13px; color: #5b6b63; }
+
+/* phone held sideways: the height is precious, so the readings go to a narrow column on the left and the tabs to a
+   column on the right, leaving the map the full height */
+@media (orientation: landscape) and (max-height: 540px) {
+  body { flex-direction: row; }
+  #stats {
+    width: calc(env(safe-area-inset-left) + 78px); flex: none; overflow: hidden;
+    padding: 6px 4px 6px calc(env(safe-area-inset-left) + 4px);
+    display: flex; flex-direction: column; justify-content: center;
+  }
+  #stats .row { flex-direction: column; gap: 2px; }
+  .st b { font-size: 18px; }
+  .st span { font-size: 10px; }
+  #coords { font-size: 10px; line-height: 1.25; overflow-wrap: anywhere; }
+  #tabs {
+    flex-direction: column; flex: none; width: calc(env(safe-area-inset-right) + 62px);
+    border-top: 0; border-left: 1px solid #cfd8d2; padding: 0 env(safe-area-inset-right) 0 0;
+  }
+  #tabs button { height: auto; font-size: 13px; white-space: normal; }
+  #tabs button.on { box-shadow: inset 3px 0 0 #1f6f54; }
+  #side { top: 8px; right: 58px; gap: 6px; }
+  #side button { width: 44px; height: 44px; }
+  .sheet { max-height: 94%; }
+  #hover-box { gap: 2px; padding: 4px 0; }
+  #hover-box button { height: 34px; }
+  #hover-track { height: max(70px, calc(100dvh - 170px)); }
+}
