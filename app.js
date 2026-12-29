@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v27'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v28'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -178,7 +178,7 @@ function demTile(z, x, y) {
       ctx.drawImage(img, 0, 0, 256, 256);
       t.data = ctx.getImageData(0, 0, 256, 256).data;
       dem.version++;
-      if (real.on || birdOn) map.triggerRepaint();
+      map.triggerRepaint();
     } catch (e) { t.failed = Date.now(); }
   };
   img.onerror = () => { t.failed = Date.now(); };
@@ -220,7 +220,8 @@ function drawGhost(matrix) {
   const m = matrix.length ? matrix : (matrix.defaultProjectionData && matrix.defaultProjectionData.mainMatrix); // takes mercator 0..1 coordinates
   if (!m) return;
   const cl = map.transform.getCameraLngLat(), cam = { lon: cl.lng, lat: cl.lat, alt: map.transform.getCameraAltitude() };
-  if (real.on || (birdOn && is3d && map.getPitch() > 40)) drawPeaks(ctx, m, W, H, cam);
+  if (real.on || (birdOn && is3d && map.getPitch() > 40)) drawPeaks(ctx, m, W, H, cam, false);
+  else if (map.getZoom() >= FLAT_MIN_ZOOM) drawPeaks(ctx, m, W, H, cam, true); // ordinary map: huts and camps only
 }
 window._drawGhost = drawGhost;
 
@@ -229,6 +230,7 @@ const peaks = { list: null, asked: null, sel: [], key: '', at: 0 };
 const PEAK_RANGE = 40000, PEAK_NEAR = 80;
 // by kind: 0 peak, 1 hut, 2 camp. Huts and camps share one allowance, and only the high ones count.
 const KIND_MAX = [6, 4, 4], KIND_RANGE = [40000, 15000, 15000], KIND_MIN_H = [1000, 1000, 2000];
+const FLAT_MAX = 10, FLAT_RANGE = 30000, FLAT_MIN_ZOOM = 11.5; // huts and camps on the ordinary map
 const KIND_COL = [['#b71c1c', '#7f0000'], ['#0d47a1', '#0b3270'], ['#1b5e20', '#124116']], KIND_WORD = ['山峰', '山屋', '營地'];
 function loadPeaks() { // [[lon, lat, height or 0, name, kind]], from OpenStreetMap; peaks have no kind
   if (peaks.asked) return peaks.asked;
@@ -242,13 +244,15 @@ function projectPt(m, x, y, z, W, H) {
   if (cw <= 1e-6) return null;
   return [((m[0] * x + m[4] * y + m[8] * z + m[12]) / cw * 0.5 + 0.5) * W, (0.5 - (m[1] * x + m[5] * y + m[9] * z + m[13]) / cw * 0.5) * H];
 }
-function pickPeaks(m, W, H, cam) {
+function pickPeaks(m, W, H, cam0, flat) {
+  let cam = cam0;
+  if (flat) { const c = map.getCenter(); cam = { lon: c.lng, lat: c.lat, alt: cam0.alt }; } // nearest to the middle of the map first
   const kx = RAD * EARTH_R * Math.cos(cam.lat * RAD), ky = RAD * EARTH_R;
   const dLat = PEAK_RANGE / ky, dLon = PEAK_RANGE / kx, cand = [];
   for (const p of peaks.list) {
     if (Math.abs(p[1] - cam.lat) > dLat || Math.abs(p[0] - cam.lon) > dLon) continue;
     const d = Math.hypot((p[0] - cam.lon) * kx, (p[1] - cam.lat) * ky);
-    if (d > PEAK_RANGE || d < PEAK_NEAR) continue;
+    if (flat ? !p[4] || d > FLAT_RANGE : d > PEAK_RANGE || d < PEAK_NEAR) continue;
     cand.push([d, p]);
   }
   cand.sort((a, b) => a[0] - b[0]);
@@ -256,16 +260,23 @@ function pickPeaks(m, W, H, cam) {
   let checked = 0;
   for (const [d, p] of cand) {
     const kind = p[4] || 0, grp = kind ? 1 : 0;
-    if (n[grp] >= KIND_MAX[kind] || d > KIND_RANGE[kind]) continue;
+    if (!flat && (n[grp] >= KIND_MAX[kind] || d > KIND_RANGE[kind])) continue;
     const g = demSample(p[0], p[1], HID_Z, kind ? 0 : 1);
     if (!p[2] && g == null) continue; // height not known yet
     if ((p[2] || g) < KIND_MIN_H[kind]) continue; // listed height, or the terrain's where none is listed
     // a summit is the highest point around; a hut or a camp sits on the ground as drawn
-    const e = kind ? (g != null ? g : p[2]) : Math.max(p[2] || 0, g != null ? g : 0);
+    let e = kind ? (g != null ? g : p[2]) : Math.max(p[2] || 0, g != null ? g : 0);
+    if (!is3d) e = 0; // the map is drawn flat
     const mc = maplibregl.MercatorCoordinate.fromLngLat([p[0], p[1]], e);
     const s = projectPt(m, mc.x, mc.y, mc.z, W, H);
     if (!s || s[0] < 0 || s[0] > W || s[1] < 0 || s[1] > H) continue;
     if (++checked > 60) break;
+    if (flat) {
+      const hh = p[2] || (g != null ? Math.round(g / 10) * 10 : 0);
+      sel.push({ x: mc.x, y: mc.y, z: mc.z, kind, name: p[3], sub: hh ? hh + ' m' : '' });
+      if (sel.length >= FLAT_MAX) break;
+      continue;
+    }
     // is there ground above the line of sight between the camera and the summit?
     const steps = Math.max(6, Math.min(40, Math.round(d / 150)));
     let hidden = false;
@@ -283,12 +294,12 @@ function pickPeaks(m, W, H, cam) {
   }
   return sel;
 }
-function drawPeaks(ctx, m, W, H, cam) {
+function drawPeaks(ctx, m, W, H, cam, flat) {
   if (!peaks.list) { loadPeaks(); return; }
   const now = performance.now();
-  const key = [cam.lon.toFixed(4), cam.lat.toFixed(4), Math.round(cam.alt / 5), Math.round(map.getBearing() / 2), Math.round(map.getPitch() / 2), W, H, dem.version].join();
+  const key = [cam.lon.toFixed(4), cam.lat.toFixed(4), Math.round(cam.alt / 5), Math.round(map.getBearing() / 2), Math.round(map.getPitch() / 2), W, H, dem.version, flat, is3d].join();
   if (key !== peaks.key) {
-    if (now - peaks.at > 300) { peaks.key = key; peaks.at = now; peaks.sel = pickPeaks(m, W, H, cam); }
+    if (now - peaks.at > 300) { peaks.key = key; peaks.at = now; peaks.sel = pickPeaks(m, W, H, cam, flat); }
     else { clearTimeout(peaks.again); peaks.again = setTimeout(() => map.triggerRepaint(), 320); }
   }
   const F = 'system-ui, -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif';
