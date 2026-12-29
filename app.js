@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v33'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v34'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -275,7 +275,7 @@ function pickPeaks(m, W, H, cam0, flat) {
     if (++checked > 60) break;
     if (flat) {
       const hh = p[2] || (g != null ? Math.round(g / 10) * 10 : 0);
-      sel.push({ x: mc.x, y: mc.y, z: mc.z, kind, water: p[5], name: p[3], sub: (hh ? hh + ' m' : '') + (p[5] ? '・有取水點' : '') });
+      sel.push({ x: mc.x, y: mc.y, z: mc.z, lon: p[0], lat: p[1], kind, water: p[5], name: p[3], sub: (hh ? hh + ' m' : '') + (p[5] ? '・有取水點' : '') });
       if (sel.length >= FLAT_MAX) break;
       continue;
     }
@@ -290,7 +290,7 @@ function pickPeaks(m, W, H, cam0, flat) {
     }
     if (hidden) continue;
     const h = p[2] || (kind && g != null ? Math.round(g / 10) * 10 : 0);
-    sel.push({ x: mc.x, y: mc.y, z: mc.z, kind, water: p[5], name: p[3], sub: (p[5] ? '有取水點・' : '') + (h ? h + ' m・' : '') + (d < 1000 ? Math.round(d / 10) * 10 + ' m' : (d / 1000).toFixed(1) + ' km') });
+    sel.push({ x: mc.x, y: mc.y, z: mc.z, lon: p[0], lat: p[1], kind, water: p[5], name: p[3], sub: (p[5] ? '有取水點・' : '') + (h ? h + ' m・' : '') + (d < 1000 ? Math.round(d / 10) * 10 + ' m' : (d / 1000).toFixed(1) + ' km') });
     n[grp]++;
     if (n[0] >= KIND_MAX[0] && n[1] >= KIND_MAX[1] && n[2] >= KIND_MAX[3]) break;
   }
@@ -308,6 +308,12 @@ function drawPeaks(ctx, m, W, H, cam, flat) {
   const boxes = [];
   ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.lineJoin = 'round'; ctx.setLineDash([]);
   for (const p of peaks.sel) { // nearest first, so a nearer name keeps the lower place
+    if (p.kind && is3d) {
+      // A hut, camp or water point stands on the ground exactly as the map draws it: that height changes with the
+      // detail of the terrain loaded, and a mark placed at any other height seems to float when the view is tilted.
+      const te = terrainEle(p.lon, p.lat);
+      if (te != null) p.z = maplibregl.MercatorCoordinate.fromLngLat([p.lon, p.lat], te).z;
+    }
     const s = projectPt(m, p.x, p.y, p.z, W, H);
     if (!s || s[0] < -50 || s[0] > W + 50 || s[1] < 0 || s[1] > H + 50) continue;
     // on the ordinary map a water point without a name of its own is only a drop: the word would be the same everywhere
