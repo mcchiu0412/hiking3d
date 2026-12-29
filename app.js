@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v30'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v31'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -377,7 +377,9 @@ let watchId = null, firstFix = true, lastBearingAt = 0;
 const meEl = document.createElement('div');
 meEl.className = 'me';
 meEl.innerHTML = '<div class="cone"></div><div class="dot"></div>';
-const meMarker = new maplibregl.Marker({ element: meEl, rotationAlignment: 'map', pitchAlignment: 'map' });
+// opacityWhenCovered: the library fades a marker to 20 % when it judges the terrain to be in front of it, and it
+// often judges wrongly (terrain still loading, coarse far tiles): your own position must never fade away.
+const meMarker = new maplibregl.Marker({ element: meEl, rotationAlignment: 'map', pitchAlignment: 'map', opacityWhenCovered: '1' });
 
 function setFollow(mode) {
   const was = follow;
@@ -450,6 +452,16 @@ function onFix(pos) {
     } else if (follow) map.flyTo({ center: fix.p, zoom: Math.max(map.getZoom(), 15), duration: 1200 });
     autoReal = false;
   } else if (follow) {
+    // While the map keeps gliding after you it never takes up the ground height of the new place: after a jump from
+    // the mountains to the plains the centre stayed 3900 m up, the camera kilometres too high and your own mark far
+    // off the middle of the screen. Once the map has arrived, put the centre on the real ground.
+    const c0 = map.getCenter(), te = is3d && !real.on ? terrainEle(fix.p[0], fix.p[1]) : null;
+    if (te != null && Math.abs(map.transform.elevation - te) > 30 && Math.hypot((c0.lng - fix.p[0]) * 102000, (c0.lat - fix.p[1]) * 111000) < 200) {
+      map.stop();
+      map.setCenterClampedToGround(false);
+      map.jumpTo({ center: fix.p, elevation: te, zoom: Math.max(map.getZoom(), 15) });
+      map.setCenterClampedToGround(true);
+    }
     const o = { center: fix.p, duration: 800, easing: (t) => t };
     if (follow === 2 && heading != null) o.bearing = heading;
     map.easeTo(o);
@@ -667,7 +679,7 @@ function birdseye() {
 let sim = null, picking = false;
 const simEl = document.createElement('div');
 simEl.className = 'sim';
-const simMarker = new maplibregl.Marker({ element: simEl });
+const simMarker = new maplibregl.Marker({ element: simEl, opacityWhenCovered: '1' });
 function viewPos() { return sim || (fix && fix.p) || null; }
 function renderPick() {
   const b = $('b-pick');
@@ -813,7 +825,7 @@ function setRoute(data) {
   for (const w of route.wpts) {
     const el = document.createElement('div');
     el.className = 'wpt'; el.textContent = w[2] || '•';
-    wptMarkers.push(new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([w[0], w[1]]).addTo(map));
+    wptMarkers.push(new maplibregl.Marker({ element: el, anchor: 'bottom', opacityWhenCovered: '1' }).setLngLat([w[0], w[1]]).addTo(map));
   }
   for (const id of ['route-fit', 'route-rev', 'route-clear', 'dl-route', 'nav-toggle']) $(id).disabled = false;
   renderNav();

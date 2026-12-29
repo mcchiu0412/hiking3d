@@ -294,7 +294,7 @@ function renderMate(m) {
     el.className = 'mate';
     el.innerHTML = '<div class="pin"></div><div class="tag"></div>';
     el.addEventListener('click', (e) => { e.stopPropagation(); toast(teamLine(m), 5000); });
-    m.marker = new maplibregl.Marker({ element: el, anchor: 'top', offset: [0, -11] }).setLngLat(m.p).addTo(map);
+    m.marker = new maplibregl.Marker({ element: el, anchor: 'top', offset: [0, -11], opacityWhenCovered: '1' }).setLngLat(m.p).addTo(map);
   } else m.marker.setLngLat(m.p);
   const el = m.marker.getElement(), age = Date.now() - m.t, stale = age > TEAM_STALE;
   el.classList.toggle('stale', stale);
