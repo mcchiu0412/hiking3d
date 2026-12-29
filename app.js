@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v40'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v41'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -1448,10 +1448,10 @@ map.on('load', () => {
   const tv = trailsOn ? 'visible' : 'none';
   map.addLayer({ id: 'trails-case', type: 'line', source: 'trails', minzoom: 11, layout: { ...round, visibility: tv }, paint: { 'line-color': '#fff', 'line-width': tw(1.8), 'line-opacity': 0.9 } });
   map.addLayer({ id: 'trails', type: 'line', source: 'trails', minzoom: 11, layout: { ...round, visibility: tv }, paint: { 'line-color': '#e53935', 'line-width': tw(1) } });
-  // forest roads the same way, in another colour and a little wider
+  // forest roads the same way in another colour; kept narrow so the two legs of a hairpin bend do not merge
   map.addSource('roads', { type: 'geojson', data: EMPTY, tolerance: 0.5 });
-  map.addLayer({ id: 'roads-case', type: 'line', source: 'roads', minzoom: 11, layout: { ...round, visibility: tv }, paint: { 'line-color': '#fff', 'line-width': tw(2.1), 'line-opacity': 0.9 } }, 'trails-case');
-  map.addLayer({ id: 'roads', type: 'line', source: 'roads', minzoom: 11, layout: { ...round, visibility: tv }, paint: { 'line-color': '#ef6c00', 'line-width': tw(1.25) } }, 'trails-case');
+  map.addLayer({ id: 'roads-case', type: 'line', source: 'roads', minzoom: 11, layout: { ...round, visibility: tv }, paint: { 'line-color': '#fff', 'line-width': tw(1.6), 'line-opacity': 0.9 } }, 'trails-case');
+  map.addLayer({ id: 'roads', type: 'line', source: 'roads', minzoom: 11, layout: { ...round, visibility: tv }, paint: { 'line-color': '#ef6c00', 'line-width': tw(0.85) } }, 'trails-case');
   loadTrails(); loadRoads();
   map.addLayer({ id: 'route-case', type: 'line', source: 'route', layout: round, paint: { 'line-color': '#fff', 'line-width': 7, 'line-opacity': 0.85 } });
   map.addLayer({ id: 'route', type: 'line', source: 'route', layout: round, paint: { 'line-color': '#b0007a', 'line-width': 4 } });
