@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v24'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v25'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -569,6 +569,9 @@ function setRealView(on) {
     // The haze is worked out from the far clipping plane and the pitch; with real view's long range it turned
     // distant mountains plain white at some angles, hiding their relief. No haze on the ground in real view.
     map.setSky({ ...style.sky, 'fog-ground-blend': 1 });
+    // That setting alone is not enough: from a high place, looking above the horizon, the haze depth comes out
+    // beyond its range and the whole terrain was painted in the haze colour. Switch the haze off at its source.
+    if (map.style.sky) map.style.sky.calculateFogBlendOpacity = () => 0;
     map.dragPan.disable();
     if (real.h == null) map.jumpTo({ center: pos, bearing: startBearing, pitch: 85, zoom: 15 });
     renderReal();
@@ -580,6 +583,7 @@ function setRealView(on) {
     if (map.transform.clearNearFarZOverride) map.transform.clearNearFarZOverride();
     map.setCenterClampedToGround(true);
     map.setVerticalFieldOfView(DEFAULT_FOV);
+    if (map.style.sky) delete map.style.sky.calculateFogBlendOpacity;
     map.setSky(style.sky);
     map.jumpTo({ center: pos, pitch: 60, zoom: 15, bearing: map.getBearing() });
     map.setMaxPitch(85);
