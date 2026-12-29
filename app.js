@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v37'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v38'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -230,7 +230,7 @@ window._drawGhost = drawGhost;
 const peaks = { list: null, asked: null, sel: [], key: '', at: 0 };
 const PEAK_RANGE = 40000, PEAK_NEAR = 80;
 // by kind: 0 peak, 1 hut, 2 camp, 3 water. Huts and camps share one allowance, and only the high ones count.
-const KIND_MAX = [6, 4, 4, 4], KIND_RANGE = [40000, 15000, 15000, 8000], KIND_MIN_H = [1000, 1000, 2000, 500], KIND_GRP = [0, 1, 1, 2];
+const KIND_MAX = [6, 4, 4, 4], KIND_RANGE = [40000, 15000, 15000, 8000], KIND_MIN_H = [1000, 1000, 1500, 500], KIND_GRP = [0, 1, 1, 2];
 const FLAT_MAX = 14, FLAT_RANGE = 30000, FLAT_MIN_ZOOM = 11.5; // huts and camps on the ordinary map
 const KIND_COL = [['#b71c1c', '#7f0000'], ['#0d47a1', '#0b3270'], ['#1b5e20', '#124116'], ['#00838f', '#005f69']], KIND_WORD = ['山峰', '山屋', '營地', '水源'];
 function loadPeaks() { // [[lon, lat, height or 0, name, kind]], from OpenStreetMap; peaks have no kind
