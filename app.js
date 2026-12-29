@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v36'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v37'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -265,7 +265,7 @@ function pickPeaks(m, W, H, cam0, flat) {
     if (!flat && (n[grp] >= KIND_MAX[kind] || d > KIND_RANGE[kind])) continue;
     const g = demSample(p[0], p[1], HID_Z, kind ? 0 : 1);
     if (!p[2] && g == null) continue; // height not known yet
-    if ((p[2] || g) < KIND_MIN_H[kind]) continue; // listed height, or the terrain's where none is listed
+    if (!p[6] && (p[2] || g) < KIND_MIN_H[kind]) continue; // listed height, or the terrain's where none is listed; p[6]: always shown
     // a summit is the highest point around; a hut or a camp sits on the ground as drawn
     let e = kind ? (g != null ? g : p[2]) : Math.max(p[2] || 0, g != null ? g : 0);
     if (!is3d) e = 0; // the map is drawn flat
