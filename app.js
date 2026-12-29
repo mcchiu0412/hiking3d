@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v42'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v43'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -99,6 +99,20 @@ for (const [id, b] of Object.entries(BASES)) {
   style.sources[id] = { type: 'raster', tiles: [b.url], tileSize: 256, maxzoom: b.maxzoom, attribution: b.attr };
   style.layers.push({ id, type: 'raster', source: id, layout: { visibility: 'none' } });
 }
+// Ground colour over the base map (under the relief shading): a plain green wash, or the aerial photo shown faintly.
+const TINT = { off: null, g1: ['green', 0.3], g2: ['green', 0.5], p1: ['photo', 0.4], p2: ['photo', 0.65] };
+let tintPref = store.get('tint', 'g1');
+if (!(tintPref in TINT)) tintPref = 'g1';
+style.layers.push({ id: 'tint-green', type: 'background', layout: { visibility: 'none' }, paint: { 'background-color': '#6cc04a', 'background-opacity': 0.3 } });
+style.layers.push({ id: 'tint-photo', type: 'raster', source: 'photo', layout: { visibility: 'none' }, paint: { 'raster-opacity': 0.4, 'raster-saturation': 0.5, 'raster-fade-duration': 0 } });
+function applyTint() {
+  const t = TINT[tintPref];
+  const photo = t && t[0] === 'photo' && activeBase !== 'photo'; // pointless on top of the photo itself
+  map.setLayoutProperty('tint-green', 'visibility', t && t[0] === 'green' && activeBase !== 'photo' ? 'visible' : 'none');
+  map.setLayoutProperty('tint-photo', 'visibility', photo ? 'visible' : 'none');
+  if (t && t[0] === 'green') map.setPaintProperty('tint-green', 'background-opacity', t[1]);
+  if (photo) map.setPaintProperty('tint-photo', 'raster-opacity', t[1]);
+}
 // Relief shading on top of the base map: slopes facing away from the north-west light are darkened.
 // Its own copy of the elevation source: sharing one with the 3D terrain gives artefacts.
 const SHADE = { off: 0, mid: 0.45, strong: 0.85 };
@@ -139,6 +153,7 @@ function applyBase() {
     activeBase = want;
     for (const id of Object.keys(BASES)) map.setLayoutProperty(id, 'visibility', id === want ? 'visible' : 'none');
     $('base-now').textContent = '目前使用：' + BASES[want].name;
+    applyTint();
   }
 }
 function set3d(on, animate = true) {
@@ -1437,6 +1452,8 @@ $('dl-clear').addEventListener('click', async () => {
   await caches.delete(TILE_CACHE); $('dl-status').textContent = '已刪除。'; showUsage();
 });
 
+$('tint').value = tintPref;
+$('tint').addEventListener('change', () => { tintPref = $('tint').value; store.set('tint', tintPref); applyTint(); });
 $('shade').value = shadePref;
 $('shade').addEventListener('change', () => {
   shadePref = $('shade').value; store.set('shade', shadePref);

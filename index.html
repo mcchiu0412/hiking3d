@@ -22,7 +22,7 @@
 <link rel="apple-touch-icon" href="icons/yushan-180.png">
 <link rel="icon" href="icons/yushan-192.png">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=42">
+<link rel="stylesheet" href="style.css?v=43">
 </head>
 <body>
 <header id="stats">
@@ -169,6 +169,15 @@
     <p class="hint" id="base-now"></p>
     <label class="radio"><input type="checkbox" id="opt-3d" checked> 3D 立體地形（關閉後為平面地圖）</label>
     <label class="radio"><input type="checkbox" id="opt-trails" checked> 加粗顯示登山步道（紅線）與林道（橘線，附名稱）</label>
+    <label class="field">地表顏色（疊在魯地圖上）
+      <select id="tint">
+        <option value="off">無（原本的白底）</option>
+        <option value="g1">淡綠</option>
+        <option value="g2">綠</option>
+        <option value="p1">衛星影像色（淡）</option>
+        <option value="p2">衛星影像色</option>
+      </select>
+    </label>
     <label class="field">地形陰影（立體感）
       <select id="shade">
         <option value="off">關</option>
@@ -191,7 +200,7 @@
 
 <script src="vendor/maplibre-gl.js"></script>
 <script src="vendor/qrcode.js"></script>
-<script src="app.js?v=42"></script>
-<script src="team.js?v=42"></script>
+<script src="app.js?v=43"></script>
+<script src="team.js?v=43"></script>
 </body>
 </html>
