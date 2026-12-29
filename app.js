@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v38'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v39'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -594,7 +594,7 @@ function realTileZoom(centerZoom, dist2d, distZ, distCenter) {
   return centerZoom - 1 + Math.log2(distCenter / Math.max(Math.hypot(dist2d, distZ), distCenter / 8));
 }
 function setTileZoomFn(fn) {
-  for (const id of Object.keys(BASES).concat(['dem', 'dem2', 'route', 'rec'])) {
+  for (const id of Object.keys(BASES).concat(['dem', 'dem2', 'trails', 'route', 'rec'])) {
     const s = map.getSource(id);
     if (s) s.calculateTileZoom = fn;
   }
@@ -1268,6 +1268,22 @@ $('b-real').addEventListener('click', () => { ensureCompass(); ensureAudio(); st
   };
   hold('hover-up', 1.15); hold('hover-down', 1 / 1.15);
 }
+let trailsOn = store.get('trails', true);
+$('opt-trails').checked = trailsOn;
+$('opt-trails').addEventListener('change', () => {
+  trailsOn = $('opt-trails').checked; store.set('trails', trailsOn);
+  for (const id of ['trails-case', 'trails']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', trailsOn ? 'visible' : 'none');
+});
+function loadTrails() { // [[lon0, lat0, dlon, dlat, ...], ...] in 1e-5 degrees
+  fetch('trails.json').then((r) => r.json()).then((lines) => {
+    const features = lines.map((a) => {
+      const c = [[a[0] / 1e5, a[1] / 1e5]];
+      for (let i = 2, x = a[0], y = a[1]; i < a.length; i += 2) { x += a[i]; y += a[i + 1]; c.push([x / 1e5, y / 1e5]); }
+      return { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: c } };
+    });
+    map.getSource('trails').setData({ type: 'FeatureCollection', features });
+  }).catch(() => { setTimeout(loadTrails, 30000); });
+}
 $('opt-3d').addEventListener('change', () => { setRealView(false); set3d($('opt-3d').checked); });
 $('gpx-file').addEventListener('change', async (ev) => {
   const files = Array.from(ev.target.files);
@@ -1359,6 +1375,14 @@ map.on('load', () => {
   map.addSource('route', { type: 'geojson', data: EMPTY });
   map.addSource('rec', { type: 'geojson', data: EMPTY });
   const round = { 'line-join': 'round', 'line-cap': 'round' };
+  // Mountain trails drawn again over the base map, bold: on the map image they are thin and easy to take for contour
+  // lines. From OpenStreetMap, the same data the base map is drawn from, so the two lie on top of each other.
+  map.addSource('trails', { type: 'geojson', data: EMPTY, tolerance: 0.5 });
+  const tw = (k) => ['interpolate', ['linear'], ['zoom'], 11, 1.5 * k, 13, 3 * k, 16, 4.5 * k, 18, 6 * k];
+  const tv = trailsOn ? 'visible' : 'none';
+  map.addLayer({ id: 'trails-case', type: 'line', source: 'trails', minzoom: 11, layout: { ...round, visibility: tv }, paint: { 'line-color': '#fff', 'line-width': tw(1.8), 'line-opacity': 0.9 } });
+  map.addLayer({ id: 'trails', type: 'line', source: 'trails', minzoom: 11, layout: { ...round, visibility: tv }, paint: { 'line-color': '#e53935', 'line-width': tw(1) } });
+  loadTrails();
   map.addLayer({ id: 'route-case', type: 'line', source: 'route', layout: round, paint: { 'line-color': '#fff', 'line-width': 7, 'line-opacity': 0.85 } });
   map.addLayer({ id: 'route', type: 'line', source: 'route', layout: round, paint: { 'line-color': '#b0007a', 'line-width': 4 } });
   map.addLayer({ id: 'rec-case', type: 'line', source: 'rec', layout: round, paint: { 'line-color': '#fff', 'line-width': 6, 'line-opacity': 0.85 } });
