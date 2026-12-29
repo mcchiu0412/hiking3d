@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v21'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v22'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -424,10 +424,18 @@ function drawPeaks(ctx, m, W, H, cam) {
     if (!s || s[0] < -50 || s[0] > W + 50 || s[1] < 0 || s[1] > H + 50) continue;
     ctx.font = '700 16px ' + F;
     const w = Math.max(ctx.measureText(p.name).width, 70) + 10;
-    const x = Math.max(w / 2 + (real.hover ? 92 : 4), Math.min(W - w / 2 - 74, s[0])); // keep clear of the height lever and the buttons
-    let top = s[1] - 62;
-    for (let n = 0; n < 8 && boxes.some((b) => Math.abs(b[0] - x) < (b[2] + w) / 2 && Math.abs(b[1] - top) < 38); n++) top -= 38;
-    if (top < 4) top = 4;
+    const xMin = w / 2 + (real.hover ? 92 : 4), xMax = W - w / 2 - 74; // keep clear of the height lever and the buttons
+    const x0 = Math.max(xMin, Math.min(xMax, s[0]));
+    const free = (x, top) => !boxes.some((b) => Math.abs(b[0] - x) < (b[2] + w) / 2 + 4 && Math.abs(b[1] - top) < 38);
+    let x = x0, top = Math.max(4, s[1] - 62), found = false;
+    // straight above the summit if there is room; otherwise higher, then to either side
+    for (const dx of [0, 1, -1, 2, -2, 3, -3]) {
+      const xx = x0 + dx * (w + 8);
+      if (xx < xMin || xx > xMax) continue;
+      for (let t = Math.max(4, s[1] - 62); t >= 4 && !found; t -= 38) if (free(xx, t)) { x = xx; top = t; found = true; }
+      if (found) break;
+    }
+    if (!found) continue; // no room left for this name
     boxes.push([x, top, w, s, p]);
   }
   for (const [x, top, , s] of boxes) { // all the pointers first, so none runs across a name
@@ -607,7 +615,7 @@ function alarm() {
 /* ---------- real view: camera at your own position, looking where the phone points ---------- */
 const real = { on: false, hover: false, eye: 15, h: null, p: null, raf: 0, t: 0, ground: null, anchor: null, key: '' };
 const EYE_HEIGHT = 15;   // metres above the terrain model, so its coarse grid does not block the view
-const DEFAULT_FOV = 36.87, REAL_FOV = 55;
+const DEFAULT_FOV = 36.87, REAL_FOV = 55, REAL_FAR = 60000; // REAL_FAR: how far real view draws, metres
 // hover: the same view from straight above your own position, at a height set with the slider (log scale)
 const HOVER_MIN = 20, HOVER_MAX = 3000;
 let hoverH = Math.max(HOVER_MIN, Math.min(HOVER_MAX, store.get('hoverH', 300)));
@@ -642,6 +650,10 @@ function renderReal() {
     new maplibregl.LngLat(tgt[0], tgt[1]), camAlt - D * Math.cos(pr));
   o.bearing = brg; o.pitch = pitch;
   map.jumpTo(o);
+  // MapLibre puts the far clipping plane at a distance in proportion to the camera's height above sea level, so
+  // from low ground the mountains a few kilometres away were cut off. Draw to a fixed distance instead.
+  const tr = map.transform;
+  if (tr.overrideNearFarZ) { tr.overrideNearFarZ(tr.height / 50, REAL_FAR * tr.pixelsPerMeter); map.triggerRepaint(); }
 }
 // Tile detail for real view: simply by distance from the camera. MapLibre's default lowers detail sharply at
 // grazing angles, which at eye level leaves the ground around you as a smear of low-zoom tiles.
@@ -702,6 +714,7 @@ function setRealView(on, hov) {
     else if (compassAsked) setTimeout(() => { if (real.on && real.h == null) toast('收不到指南針，無法對準手機方位。可用兩指旋轉畫面。', 5000); }, 3000);
   } else {
     cancelAnimationFrame(real.raf);
+    if (map.transform.clearNearFarZOverride) map.transform.clearNearFarZOverride();
     map.setCenterClampedToGround(true);
     map.setVerticalFieldOfView(DEFAULT_FOV);
     map.jumpTo({ center: pos, pitch: 60, zoom: 15, bearing: map.getBearing() });
@@ -1211,7 +1224,7 @@ $('b-pick').addEventListener('click', () => {
   ensureCompass();
   if (picking) { picking = false; renderPick(); }
   else if (sim) { setSim(null); toast('已清除選定地點，改回使用你的 GPS 位置。'); }
-  else { picking = true; openSheet(''); renderPick(); toast('請在地圖上點一下要模擬的地點', 4000); }
+  else { if (real.on) setRealView(false); picking = true; openSheet(''); renderPick(); toast('請在地圖上點一下要模擬的地點', 4000); } // back to the map: a place cannot be picked from real view
 });
 
 $('b-loc').addEventListener('click', () => {
