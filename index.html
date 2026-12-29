@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>登山 3D 導航</title>
-<meta name="description" content="登山用 3D 地圖導航：GPS 定位、GPX 路線、軌跡記錄、離線地圖、鳥瞰／實景／騰空視角、隊伍位置分享。">
+<meta name="description" content="登山用 3D 地圖導航：GPS 定位、GPX 路線、軌跡記錄、離線地圖、鳥瞰與實景視角、山名標示、地點搜尋、隊伍位置分享。">
 <meta property="og:type" content="website">
 <meta property="og:title" content="登山 3D 導航">
-<meta property="og:description" content="登山用 3D 地圖導航：GPS 定位、GPX 路線、軌跡記錄、離線地圖、鳥瞰／實景／騰空視角、隊伍位置分享。">
+<meta property="og:description" content="登山用 3D 地圖導航：GPS 定位、GPX 路線、軌跡記錄、離線地圖、鳥瞰與實景視角、山名標示、地點搜尋、隊伍位置分享。">
 <meta property="og:url" content="https://mcchiu0412.github.io/hiking3d/">
 <meta property="og:image" content="https://mcchiu0412.github.io/hiking3d/icons/share-yushan.png">
 <meta property="og:image:width" content="512">
@@ -22,7 +22,7 @@
 <link rel="apple-touch-icon" href="icons/yushan-180.png">
 <link rel="icon" href="icons/yushan-192.png">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=23">
+<link rel="stylesheet" href="style.css?v=24">
 </head>
 <body>
 <header id="stats">
@@ -45,20 +45,29 @@
   <div id="banner" hidden>已偏離路線</div>
   <div id="side">
     <button id="b-loc" type="button">定位</button>
-    <button id="b-pick" type="button">選點</button>
+    <button id="b-pick" type="button">搜尋</button>
     <button id="b-bird" type="button">鳥瞰</button>
     <button id="b-real" type="button">實景</button>
-    <button id="b-hover" type="button">騰空</button>
-    <button id="b-3d" type="button" class="on">3D</button>
-    <button id="b-see" type="button">透視</button>
   </div>
   <div id="hover-box" hidden>
-    <small>離地</small><b id="hover-val"></b>
+    <small>視點高度</small><b id="hover-val"></b>
     <button id="hover-up" type="button" aria-label="升高">▲</button>
     <div id="hover-track"><div class="rail"><div id="hover-fill"></div></div><div id="hover-thumb"></div></div>
     <button id="hover-down" type="button" aria-label="降低">▼</button>
   </div>
   <div id="toast" hidden></div>
+
+  <section class="sheet" id="sheet-search" hidden>
+    <h2>搜尋地點<button class="x" type="button" data-close>關閉</button></h2>
+    <div class="searchbar">
+      <input id="search-q" type="search" maxlength="60" placeholder="山名、地名或座標（23.47, 120.957）" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false">
+      <button class="btn primary" id="search-go" type="button">搜尋</button>
+    </div>
+    <div id="search-list"></div>
+    <p id="search-note"></p>
+    <div class="btns"><button class="btn" id="search-pick" type="button">改在地圖上點選地點</button></div>
+    <p class="hint">點選結果後，地圖會移到那裡並標上記號，接著可按「鳥瞰」或「實景」從那個地點看出去；右側按鍵變成「清除」，按一下就回到你的 GPS 位置。山名內建在 App 裡，沒有網路也能搜尋；其他地名會把你輸入的文字送到 OpenStreetMap 的搜尋服務查詢。</p>
+  </section>
 
   <section class="sheet" id="sheet-route" hidden>
     <h2>路線（GPX）<button class="x" type="button" data-close>關閉</button></h2>
@@ -152,12 +161,13 @@
   </section>
 
   <section class="sheet" id="sheet-layers" hidden>
-    <h2>底圖<button class="x" type="button" data-close>關閉</button></h2>
+    <h2>設定（底圖與地形）<button class="x" type="button" data-close>關閉</button></h2>
     <label class="radio"><input type="radio" name="base" value="auto"> 自動（在台灣用魯地圖，其他地區用 OpenTopoMap）</label>
     <label class="radio"><input type="radio" name="base" value="rudy"> 台灣・魯地圖（登山等高線圖）</label>
     <label class="radio"><input type="radio" name="base" value="photo"> 台灣・正射影像（國土測繪中心）</label>
     <label class="radio"><input type="radio" name="base" value="topo"> 全球・OpenTopoMap</label>
     <p class="hint" id="base-now"></p>
+    <label class="radio"><input type="checkbox" id="opt-3d" checked> 3D 立體地形（關閉後為平面地圖）</label>
     <label class="field">地形陰影（立體感）
       <select id="shade">
         <option value="off">關</option>
@@ -175,12 +185,12 @@
   <button type="button" data-sheet="rec" id="tab-rec">記錄</button>
   <button type="button" data-sheet="team" id="tab-team">隊伍</button>
   <button type="button" data-sheet="offline">離線</button>
-  <button type="button" data-sheet="layers">底圖</button>
+  <button type="button" data-sheet="layers">設定</button>
 </nav>
 
 <script src="vendor/maplibre-gl.js"></script>
 <script src="vendor/qrcode.js"></script>
-<script src="app.js?v=23"></script>
-<script src="team.js?v=23"></script>
+<script src="app.js?v=24"></script>
+<script src="team.js?v=24"></script>
 </body>
 </html>

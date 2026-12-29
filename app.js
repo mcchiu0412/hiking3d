@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v23'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v24'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -127,7 +127,6 @@ map.on('error', () => { /* missing tiles while offline are expected */ });
 let is3d = store.get('is3d', true);
 let basePref = store.get('base', 'auto');
 let activeBase = null;
-let seeThrough = store.get('seeThrough', false);
 
 function resolveBase() {
   if (basePref !== 'auto') return basePref;
@@ -141,66 +140,16 @@ function applyBase() {
     for (const id of Object.keys(BASES)) map.setLayoutProperty(id, 'visibility', id === want ? 'visible' : 'none');
     $('base-now').textContent = '目前使用：' + BASES[want].name;
   }
-  applySeeThrough();
-}
-/* X-ray terrain. MapLibre has no translucent terrain, so this steps in at the WebGL level: while see-through is on,
-   every terrain tile is drawn without being rejected by the depth test, and the map texture is made partly
-   transparent, so the ground behind a hill blends through the hill. The side skirts MapLibre hangs under each
-   tile (u_ele_delta) are flattened, otherwise they would show as walls. */
-const xray = { on: false, applied: null, progs: new WeakMap() };
-(function installXray() {
-  const gl = map.painter.context.gl;
-  const drawEl = gl.drawElements.bind(gl);
-  // Only this one call is replaced, and only while see-through is on. The GL state it changes is read first and
-  // put back straight after, so MapLibre's own record of the state stays true.
-  gl.drawElements = (mode, count, type, offset) => {
-    if (xray.on) {
-      const p = gl.getParameter(gl.CURRENT_PROGRAM);
-      let r = p && xray.progs.get(p);
-      if (p && !r) { // the on-screen terrain program is the one with both of these uniforms
-        r = { ele: gl.getUniformLocation(p, 'u_ele_delta'), fog: gl.getUniformLocation(p, 'u_fog_matrix') };
-        xray.progs.set(p, r);
-      }
-      if (r && r.ele && r.fog) {
-        const func = gl.getParameter(gl.DEPTH_FUNC), delta = gl.getUniform(p, r.ele);
-        gl.uniform1f(r.ele, 0); gl.depthFunc(gl.ALWAYS);
-        drawEl(mode, count, type, offset);
-        gl.depthFunc(func); gl.uniform1f(r.ele, delta);
-        return;
-      }
-    }
-    drawEl(mode, count, type, offset);
-  };
-})();
-function refreshTerrainTextures() { // the ground is drawn from cached textures; throw them away so they are redrawn
-  try { if (map.terrain) map.terrain.tileManager.freeRtt(); } catch (e) { /* internal API, optional */ }
-  map.triggerRepaint();
-}
-function applySeeThrough() {
-  const on = seeThrough && is3d;
-  xray.on = on;
-  if (xray.applied !== on) { // switching: without this the ground kept its half-transparent textures after turning off
-    xray.applied = on;
-    for (const ms of [0, 400, 1000]) setTimeout(refreshTerrainTextures, ms);
-  }
-  map.setPaintProperty('bg', 'background-opacity', on ? 0 : 1);
-  for (const id of Object.keys(BASES)) map.setPaintProperty(id, 'raster-opacity', on ? 0.5 : 1);
-  // shading is opaque where it is dark, which would block the view through a shaded slope
-  if (shadePref !== 'off') map.setPaintProperty('hills', 'hillshade-exaggeration', SHADE[shadePref] * (on ? 0.5 : 1));
-  $('b-see').classList.toggle('on', seeThrough);
-  map.triggerRepaint();
 }
 function set3d(on, animate = true) {
   is3d = on; store.set('is3d', on);
   map.setTerrain(on ? { source: 'dem', exaggeration: 1 } : null);
   if (animate) map.easeTo({ pitch: on ? 60 : 0, duration: 600 });
-  $('b-3d').classList.toggle('on', on);
-  applySeeThrough();
-  scheduleGhostRebuild();
+  $('opt-3d').checked = on;
 }
 
-/* ---------- see-through overlay: draws routes on top of the terrain so parts hidden behind a ridge stay visible ---------- */
-const ghost = { canvas: null, ctx: null, lines: {}, src: {}, timer: 0 };
+/* ---------- overlay canvas on top of the map: summit names are drawn on it ---------- */
+const ghost = { canvas: null, ctx: null };
 function terrainEle(lon, lat) {
   try {
     const e = map.queryTerrainElevation([lon, lat]); // absolute metres in MapLibre 5; 0 where the tile is not loaded yet
@@ -229,7 +178,7 @@ function demTile(z, x, y) {
       ctx.drawImage(img, 0, 0, 256, 256);
       t.data = ctx.getImageData(0, 0, 256, 256).data;
       dem.version++;
-      if (seeThrough || real.on) map.triggerRepaint();
+      if (real.on || birdOn) map.triggerRepaint();
     } catch (e) { t.failed = Date.now(); }
   };
   img.onerror = () => { t.failed = Date.now(); };
@@ -258,51 +207,7 @@ function groundEle(lon, lat) { // never lower than any terrain model the map mig
   return v.length ? Math.max(...v) : null;
 }
 
-function buildGhostLine(pts, color) {
-  if (!pts || pts.length < 2) return null;
-  const step = Math.max(1, Math.ceil(pts.length / 2000));
-  const xyz = [], ll = [];
-  for (let i = 0; i < pts.length; i += step) {
-    const p = pts[i];
-    let e = terrainEle(p[0], p[1]);
-    if (e == null) e = demSample(p[0], p[1], HID_Z, 0);
-    if (e == null) e = (p[2] != null && isFinite(p[2])) ? p[2] : 0;
-    const m = maplibregl.MercatorCoordinate.fromLngLat([p[0], p[1]], e + 2);
-    xyz.push(m.x, m.y, m.z);
-    ll.push(p[0], p[1], e);
-  }
-  return { xyz: Float64Array.from(xyz), ll: Float64Array.from(ll), hid: new Uint8Array(ll.length / 3), color };
-}
-function rebuildGhost() {
-  ghost.lines.route = buildGhostLine(ghost.src.route, '200,0,140');
-  ghost.lines.rec = buildGhostLine(ghost.src.rec, '21,101,192');
-  ghost.camKey = '';
-  map.triggerRepaint();
-}
-/* Which points of a line can the camera not see? Walk from each point toward the camera and check whether the
-   terrain rises above the line of sight. Depends only on where the camera is, not on where it looks. */
-const HID_Z = 12; // elevation tile zoom for the check: about 35 m per pixel
-function computeHidden(line, cam) {
-  const ll = line.ll, hid = line.hid, n = hid.length;
-  const kx = RAD * EARTH_R * Math.cos(cam.lat * RAD), ky = RAD * EARTH_R;
-  for (let i = 0; i < n; i++) {
-    const lon = ll[i * 3], lat = ll[i * 3 + 1], e = ll[i * 3 + 2];
-    const d = Math.hypot((cam.lon - lon) * kx, (cam.lat - lat) * ky);
-    const steps = Math.max(6, Math.min(30, Math.round(d / 150)));
-    let h = 0;
-    for (let s = 1; s < steps; s++) {
-      const t = s / steps; // 0 at the point, 1 at the camera
-      if (t * d < 120 || (1 - t) * d < 200) continue; // the coarse grid is unreliable right next to either end
-      const g = demSample(lon + (cam.lon - lon) * t, lat + (cam.lat - lat) * t, HID_Z, 0);
-      if (g != null && g > e + (cam.alt - e) * t + 10) { h = 1; break; }
-    }
-    hid[i] = h;
-  }
-}
-function scheduleGhostRebuild() {
-  clearTimeout(ghost.timer);
-  ghost.timer = setTimeout(rebuildGhost, 400);
-}
+const HID_Z = 12; // elevation tile zoom for line-of-sight checks: about 35 m per pixel
 function drawGhost(matrix) {
   const cv = ghost.canvas, ctx = ghost.ctx;
   const box = map.getContainer();
@@ -315,57 +220,18 @@ function drawGhost(matrix) {
   const m = matrix.length ? matrix : (matrix.defaultProjectionData && matrix.defaultProjectionData.mainMatrix); // takes mercator 0..1 coordinates
   if (!m) return;
   const cl = map.transform.getCameraLngLat(), cam = { lon: cl.lng, lat: cl.lat, alt: map.transform.getCameraAltitude() };
-  if (real.on) drawPeaks(ctx, m, W, H, cam);
-  if (!(seeThrough && is3d)) return;
-  // refresh the hidden/visible flags when the camera has moved or more elevation data has arrived
-  const camKey = cam.lon.toFixed(4) + ',' + cam.lat.toFixed(4) + ',' + Math.round(cam.alt / 5) + ',' + dem.version;
-  if (camKey !== ghost.camKey) {
-    const now = performance.now();
-    if (now - (ghost.hidAt || 0) > 250) {
-      ghost.camKey = camKey; ghost.hidAt = now;
-      for (const line of Object.values(ghost.lines)) if (line) computeHidden(line, cam);
-    } else { clearTimeout(ghost.again); ghost.again = setTimeout(() => map.triggerRepaint(), 270); }
-  }
-  const EPS = 1e-6;
-  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-  for (const line of Object.values(ghost.lines)) {
-    if (!line) continue;
-    const a = line.xyz, hid = line.hid;
-    ctx.beginPath();
-    let px = 0, py = 0, pok = false, pen = false;
-    for (let j = 0; j < hid.length; j++) {
-      const x = a[j * 3], y = a[j * 3 + 1], z = a[j * 3 + 2];
-      const cw = m[3] * x + m[7] * y + m[11] * z + m[15];
-      const ok = cw > EPS;
-      let sx = 0, sy = 0;
-      if (ok) {
-        sx = ((m[0] * x + m[4] * y + m[8] * z + m[12]) / cw * 0.5 + 0.5) * W;
-        sy = (0.5 - (m[1] * x + m[5] * y + m[9] * z + m[13]) / cw * 0.5) * H;
-      }
-      // draw only the stretches the terrain hides; the map itself already shows the rest
-      if (j > 0 && ok && pok && (hid[j] || hid[j - 1])) {
-        if (!pen) ctx.moveTo(px, py);
-        ctx.lineTo(sx, sy); pen = true;
-      } else pen = false;
-      px = sx; py = sy; pok = ok;
-    }
-    ctx.setLineDash([]);
-    ctx.lineWidth = 8; ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.stroke();
-    ctx.setLineDash([9, 8]);
-    ctx.lineWidth = 4.5; ctx.strokeStyle = `rgb(${line.color})`; ctx.stroke();
-  }
-  ctx.setLineDash([]);
+  if (real.on || (birdOn && is3d && map.getPitch() > 40)) drawPeaks(ctx, m, W, H, cam);
 }
 window._drawGhost = drawGhost;
 
 /* ---------- summit names in real view: the nearest few named peaks that are on screen and not behind a ridge ---------- */
-const peaks = { list: null, asked: false, sel: [], key: '', at: 0 };
+const peaks = { list: null, asked: null, sel: [], key: '', at: 0 };
 const PEAK_MAX = 6, PEAK_RANGE = 40000, PEAK_NEAR = 80, PEAK_MIN_H = 1000;
 function loadPeaks() { // [[lon, lat, height or 0, name]], from OpenStreetMap
-  if (peaks.asked) return;
-  peaks.asked = true;
-  fetch('peaks.json').then((r) => r.json()).then((a) => { peaks.list = a; peaks.key = ''; map.triggerRepaint(); })
-    .catch(() => { setTimeout(() => { peaks.asked = false; }, 30000); });
+  if (peaks.asked) return peaks.asked;
+  peaks.asked = fetch('peaks.json').then((r) => r.json()).then((a) => { peaks.list = a; peaks.key = ''; map.triggerRepaint(); })
+    .catch(() => { setTimeout(() => { peaks.asked = null; }, 30000); });
+  return peaks.asked;
 }
 function projectPt(m, x, y, z, W, H) {
   const cw = m[3] * x + m[7] * y + m[11] * z + m[15];
@@ -424,7 +290,7 @@ function drawPeaks(ctx, m, W, H, cam) {
     if (!s || s[0] < -50 || s[0] > W + 50 || s[1] < 0 || s[1] > H + 50) continue;
     ctx.font = '700 16px ' + F;
     const w = Math.max(ctx.measureText(p.name).width, 70) + 10;
-    const xMin = w / 2 + (real.hover ? 92 : 4), xMax = W - w / 2 - 74; // keep clear of the height lever and the buttons
+    const xMin = w / 2 + (real.on ? 92 : 4), xMax = W - w / 2 - 74; // keep clear of the height lever and the buttons
     const x0 = Math.max(xMin, Math.min(xMax, s[0]));
     const free = (x, top) => !boxes.some((b) => Math.abs(b[0] - x) < (b[2] + w) / 2 + 4 && Math.abs(b[1] - top) < 38);
     let x = x0, top = Math.max(4, s[1] - 62), found = false;
@@ -532,7 +398,7 @@ function onFix(pos) {
       // open straight into real view: it is what sets this app apart
       autoReal = false;
       setRealView(true, false);
-      if (real.h == null) toast('實景模式：點一下畫面啟用指南針，畫面就會跟著手機的方向轉。按「實景」可回到地圖。', 8000);
+      if (real.h == null) toast('實景模式：點一下畫面啟用指南針，畫面就會跟著手機的方向轉。左側拉桿可升空看遠方。按「實景」可回到地圖。', 8000);
       else toast('實景模式：轉動手機環顧四周。按「實景」可回到地圖。', 5000);
     } else if (follow) map.flyTo({ center: fix.p, zoom: Math.max(map.getZoom(), 15), duration: 1200 });
     autoReal = false;
@@ -616,9 +482,9 @@ function alarm() {
 const real = { on: false, hover: false, eye: 15, h: null, p: null, raf: 0, t: 0, ground: null, anchor: null, key: '' };
 const EYE_HEIGHT = 15;   // metres above the terrain model, so its coarse grid does not block the view
 const DEFAULT_FOV = 36.87, REAL_FOV = 55, REAL_FAR = 60000; // REAL_FAR: how far real view draws, metres
-// hover: the same view from straight above your own position, at a height set with the slider (log scale)
-const HOVER_MIN = 20, HOVER_MAX = 3000;
-let hoverH = Math.max(HOVER_MIN, Math.min(HOVER_MAX, store.get('hoverH', 300)));
+// the lever on the left lifts the eye straight up from your own position (log scale); at the bottom you stand on the ground
+const HOVER_MIN = EYE_HEIGHT, HOVER_MAX = 3000, HOVER_FROM = 30; // from HOVER_FROM metres up it counts as looking from the air
+let hoverH = EYE_HEIGHT;
 function renderReal() {
   if (!real.on) return;
   real.raf = requestAnimationFrame(renderReal);
@@ -667,32 +533,27 @@ function setTileZoomFn(fn) {
   }
 }
 function hoverLabel() {
-  $('hover-val').textContent = hoverH < 1000 ? Math.round(hoverH) + ' m' : (hoverH / 1000).toFixed(2) + ' km';
+  $('hover-val').textContent = hoverH <= HOVER_MIN + 0.5 ? '地面' : hoverH < 1000 ? Math.round(hoverH) + ' m' : (hoverH / 1000).toFixed(2) + ' km';
   const f = Math.log(hoverH / HOVER_MIN) / Math.log(HOVER_MAX / HOVER_MIN);
   $('hover-fill').style.height = (f * 100) + '%';
   $('hover-thumb').style.bottom = `calc(16px + ${f} * (100% - 32px))`;
 }
 function setHoverH(h, save) {
   hoverH = Math.max(HOVER_MIN, Math.min(HOVER_MAX, h));
-  if (real.hover) real.eye = hoverH;
+  if (hoverH < HOVER_MIN * 1.05) hoverH = HOVER_MIN;
+  real.eye = hoverH;
+  real.hover = real.on && hoverH >= HOVER_FROM;
+  meEl.style.visibility = real.on && !real.hover ? 'hidden' : ''; // from the air your own position is worth seeing
   hoverLabel();
-  if (save) store.set('hoverH', Math.round(hoverH));
 }
-function setRealView(on, hov) {
-  hov = !!(on && hov);
-  if (on === real.on && hov === real.hover) return;
-  const was = real.on;
-  real.on = on; real.hover = hov; real.eye = hov ? hoverH : EYE_HEIGHT; real.key = '';
-  document.body.classList.toggle('hover', hov);
-  $('b-hover').classList.toggle('on', hov);
-  $('b-real').classList.toggle('on', on && !hov);
-  $('hover-box').hidden = !hov;
-  meEl.style.visibility = on && !hov ? 'hidden' : ''; // from the air your own position is worth seeing
-  if (hov) {
-    hoverLabel();
-    toast('騰空：上下拖左側拉桿（或按 ▲▼）調整離地高度；轉動手機（或兩指旋轉畫面）可環顧四周。', 5000);
-  }
-  if (on && was) return; // only switched between eye level and hovering
+function setRealView(on) {
+  on = !!on;
+  if (on === real.on) return;
+  real.on = on; real.key = '';
+  if (on) birdOn = false;
+  $('b-real').classList.toggle('on', on);
+  $('hover-box').hidden = !on;
+  setHoverH(EYE_HEIGHT); // always start standing on the ground
   setTileZoomFn(on ? realTileZoom : undefined);
   document.body.classList.toggle('real', on);
   const pos = viewPos() || map.getCenter().toArray();
@@ -709,11 +570,10 @@ function setRealView(on, hov) {
     // distant mountains plain white at some angles, hiding their relief. No haze on the ground in real view.
     map.setSky({ ...style.sky, 'fog-ground-blend': 1 });
     map.dragPan.disable();
-    if (real.h == null) map.jumpTo({ center: pos, bearing: startBearing, pitch: hov ? 72 : 85, zoom: 15 });
+    if (real.h == null) map.jumpTo({ center: pos, bearing: startBearing, pitch: 85, zoom: 15 });
     renderReal();
-    if (hov) { /* its own hint is already on screen */ }
-    else if (sim) toast('從選定的地點看出去。轉動手機可環顧四周。', 4000);
-    else if (!fix) toast('尚未定位，先從畫面中心示範。可按「選點」指定地點，或按「定位」從你的位置看出去。', 5000);
+    if (sim) toast('從選定的地點看出去。轉動手機可環顧四周，左側拉桿可升空看遠方。', 4000);
+    else if (!fix) toast('尚未定位，先從畫面中心示範。可按「搜尋」指定地點，或按「定位」從你的位置看出去。', 5000);
     else if (compassAsked) setTimeout(() => { if (real.on && real.h == null) toast('收不到指南針，無法對準手機方位。可用兩指旋轉畫面。', 5000); }, 3000);
   } else {
     cancelAnimationFrame(real.raf);
@@ -727,8 +587,10 @@ function setRealView(on, hov) {
   }
 }
 
+let birdOn = false; // summit names stay on after bird's-eye until the map is flattened or the position button is pressed
 function birdseye() {
   setRealView(false);
+  birdOn = true;
   if (!is3d) set3d(true, false);
   const c = viewPos() || map.getCenter().toArray();
   let brg = map.getBearing();
@@ -747,7 +609,7 @@ function birdseye() {
     new maplibregl.LngLat(target[0], target[1]), terrainEle(target[0], target[1]) || ground);
   follow = 0; setFollow(0);
   map.easeTo({ center: o.center, elevation: o.elevation, zoom: o.zoom, pitch: Math.min(o.pitch, 80), bearing: o.bearing, duration: 1200 });
-  if (!sim && !fix) toast('尚未定位，先以畫面中心鳥瞰。可按「選點」指定地點，或按「定位」從目前位置鳥瞰。', 5000);
+  if (!sim && !fix) toast('尚未定位，先以畫面中心鳥瞰。可按「搜尋」指定地點，或按「定位」從目前位置鳥瞰。', 5000);
 }
 
 /* ---------- picked place: run bird's-eye / real view / see-through from any point on the map ---------- */
@@ -758,7 +620,7 @@ const simMarker = new maplibregl.Marker({ element: simEl });
 function viewPos() { return sim || (fix && fix.p) || null; }
 function renderPick() {
   const b = $('b-pick');
-  b.textContent = picking ? '點地圖' : sim ? '清除' : '選點';
+  b.textContent = picking ? '點地圖' : sim ? '清除' : '搜尋';
   b.classList.toggle('on', picking || !!sim);
   map.getCanvas().style.cursor = picking ? 'crosshair' : '';
 }
@@ -902,7 +764,6 @@ function setRoute(data) {
     el.className = 'wpt'; el.textContent = w[2] || '•';
     wptMarkers.push(new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([w[0], w[1]]).addTo(map));
   }
-  ghost.src.route = pts; scheduleGhostRebuild();
   for (const id of ['route-fit', 'route-rev', 'route-clear', 'dl-route', 'nav-toggle']) $(id).disabled = false;
   renderNav();
   renderRouteInfo();
@@ -943,7 +804,6 @@ function clearRoute(forget) {
   if (forget) { navOn = false; store.set('navOn', false); }
   if (map.getSource('route')) map.getSource('route').setData(EMPTY);
   wptMarkers.forEach((m) => m.remove()); wptMarkers = [];
-  ghost.src.route = null; scheduleGhostRebuild();
   if (forget) store.del('routeId');
   for (const id of ['route-fit', 'route-rev', 'route-clear', 'dl-route', 'nav-toggle']) $(id).disabled = true;
   renderNav();
@@ -1135,8 +995,6 @@ function renderRec(lineChanged) {
   renderPocket();
   if (lineChanged && map.getSource('rec')) {
     map.getSource('rec').setData(n > 1 ? lineFeature(rec.pts) : EMPTY);
-    ghost.src.rec = n > 1 ? rec.pts : null;
-    if (n % 20 === 0 || !rec.on) scheduleGhostRebuild();
   }
 }
 function toGpx(name, pts) {
@@ -1228,19 +1086,75 @@ $('b-pick').addEventListener('click', () => {
   ensureCompass();
   if (picking) { picking = false; renderPick(); }
   else if (sim) { setSim(null); toast('已清除選定地點，改回使用你的 GPS 位置。'); }
-  else { if (real.on) setRealView(false); picking = true; openSheet(''); renderPick(); toast('請在地圖上點一下要模擬的地點', 4000); } // back to the map: a place cannot be picked from real view
+  else { openSheet('search'); if (!$('sheet-search').hidden) $('search-q').focus(); }
 });
+$('search-pick').addEventListener('click', () => { // back to the map: a place cannot be picked from real view
+  setRealView(false); picking = true; openSheet(''); renderPick(); toast('請在地圖上點一下要選的地點', 4000);
+});
+/* Place search: summit names from the list kept in the app (works offline), then place names from OpenStreetMap's
+   search service when there is a connection. Only asked when the button is pressed, never while typing. */
+let searchSeq = 0;
+function goPlace(p) {
+  openSheet(''); setRealView(false); setFollow(0);
+  setSim(p);
+  map.flyTo({ center: p, zoom: Math.max(map.getZoom(), 14), duration: 1200 });
+}
+function searchRow(name, sub, p) {
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'srow';
+  const n = document.createElement('b'), s = document.createElement('span');
+  n.textContent = name; s.textContent = sub;
+  b.append(n, s);
+  b.addEventListener('click', () => goPlace(p));
+  $('search-list').appendChild(b);
+}
+async function runSearch() {
+  const q = $('search-q').value.trim(), list = $('search-list'), note = $('search-note'), seq = ++searchSeq;
+  list.textContent = ''; note.textContent = '';
+  if (!q) return;
+  let found = 0;
+  const m = q.match(/^(-?\d+(?:\.\d+)?)\s*[,，\s]\s*(-?\d+(?:\.\d+)?)$/);
+  if (m) { // latitude, longitude (either order when one of them can only be a longitude)
+    let lat = +m[1], lon = +m[2];
+    if (Math.abs(lat) > 90) [lat, lon] = [lon, lat];
+    if (Math.abs(lat) <= 90 && Math.abs(lon) <= 180) { searchRow(`${lat.toFixed(5)}°, ${lon.toFixed(5)}°`, '座標', [lon, lat]); found++; }
+  }
+  await loadPeaks();
+  if (seq !== searchSeq) return;
+  if (peaks.list) {
+    const hits = peaks.list.filter((p) => p[3].includes(q));
+    hits.sort((x, y) => (y[3] === q) - (x[3] === q) || y[2] - x[2]);
+    for (const p of hits.slice(0, 8)) { searchRow(p[3], '山峰' + (p[2] ? '・' + p[2] + ' m' : ''), [p[0], p[1]]); found++; }
+  }
+  note.textContent = '搜尋地名中…';
+  try {
+    const res = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=8&accept-language=zh-TW&q=' + encodeURIComponent(q));
+    const rows = await res.json();
+    if (seq !== searchSeq) return;
+    for (const r of rows) {
+      const lat = +r.lat, lon = +r.lon;
+      if (!isFinite(lat) || !isFinite(lon)) continue;
+      const full = String(r.display_name || ''), name = String(r.name || full.split(',')[0] || q);
+      searchRow(name, full, [+lon.toFixed(6), +lat.toFixed(6)]); found++;
+    }
+    note.textContent = found ? '' : '找不到符合的地點，請換個名稱試試。';
+  } catch (e) {
+    if (seq !== searchSeq) return;
+    note.textContent = found ? '沒有網路，只列出 App 內建的山名。' : '沒有網路，App 內建的山名裡也找不到。';
+  }
+}
+$('search-go').addEventListener('click', runSearch);
+$('search-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('search-q').blur(); runSearch(); } });
 
 $('b-loc').addEventListener('click', () => {
   ensureCompass(); ensureAudio(); startGps();
-  setRealView(false);
+  setRealView(false); birdOn = false;
   if (sim || picking) setSim(null);
   setFollow(follow === 1 ? 2 : 1);
   if (!fix) toast('定位中…');
 });
 $('b-bird').addEventListener('click', () => { ensureCompass(); ensureAudio(); birdseye(); });
-$('b-real').addEventListener('click', () => { ensureCompass(); ensureAudio(); startGps(); setRealView(!(real.on && !real.hover), false); });
-$('b-hover').addEventListener('click', () => { ensureCompass(); ensureAudio(); startGps(); setRealView(!real.hover, true); });
+$('b-real').addEventListener('click', () => { ensureCompass(); ensureAudio(); startGps(); setRealView(!real.on); });
 { // height lever: drag anywhere on the track; the finger's height on the track is the value (log scale)
   const track = $('hover-track');
   let dragging = false;
@@ -1263,14 +1177,7 @@ $('b-hover').addEventListener('click', () => { ensureCompass(); ensureAudio(); s
   };
   hold('hover-up', 1.15); hold('hover-down', 1 / 1.15);
 }
-$('b-3d').addEventListener('click', () => { setRealView(false); set3d(!is3d); });
-$('b-see').addEventListener('click', () => {
-  seeThrough = !seeThrough; store.set('seeThrough', seeThrough);
-  if (seeThrough && !is3d) set3d(true);
-  applySeeThrough(); rebuildGhost();
-  if (seeThrough) toast('透視：山體變半透明，可看到被擋住的道路與地形' + (route || rec.pts.length > 1 ? '；被擋住的 GPX 路段另以粗虛線標出' : ''), 4500);
-});
-
+$('opt-3d').addEventListener('change', () => { setRealView(false); set3d($('opt-3d').checked); });
 $('gpx-file').addEventListener('change', async (ev) => {
   const files = Array.from(ev.target.files);
   ev.target.value = '';
@@ -1337,7 +1244,7 @@ $('shade').value = shadePref;
 $('shade').addEventListener('change', () => {
   shadePref = $('shade').value; store.set('shade', shadePref);
   map.setLayoutProperty('hills', 'visibility', shadePref === 'off' ? 'none' : 'visible');
-  applySeeThrough();
+  if (shadePref !== 'off') map.setPaintProperty('hills', 'hillshade-exaggeration', SHADE[shadePref]);
 });
 document.querySelectorAll('input[name=base]').forEach((r) => {
   r.checked = r.value === basePref;
@@ -1356,8 +1263,6 @@ map.on('moveend', () => {
   const c = map.getCenter();
   store.set('view', { c: [+c.lng.toFixed(5), +c.lat.toFixed(5)], z: +map.getZoom().toFixed(2), b: Math.round(map.getBearing()) });
 });
-map.on('idle', () => { if (seeThrough && is3d && (ghost.src.route || ghost.src.rec)) { if (!ghost.settled) { ghost.settled = true; rebuildGhost(); } } });
-map.on('movestart', () => { ghost.settled = false; });
 
 map.on('load', () => {
   map.addSource('route', { type: 'geojson', data: EMPTY });
