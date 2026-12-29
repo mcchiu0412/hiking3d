@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v31'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v32'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -220,7 +220,8 @@ function drawGhost(matrix) {
   const m = matrix.length ? matrix : (matrix.defaultProjectionData && matrix.defaultProjectionData.mainMatrix); // takes mercator 0..1 coordinates
   if (!m) return;
   const cl = map.transform.getCameraLngLat(), cam = { lon: cl.lng, lat: cl.lat, alt: map.transform.getCameraAltitude() };
-  if (real.on || (birdOn && is3d && map.getPitch() > 40)) drawPeaks(ctx, m, W, H, cam, false);
+  // any tilted 3D view shows the summits too: bird's-eye, and the view of a place found by search
+  if (real.on || (is3d && map.getPitch() > 40)) drawPeaks(ctx, m, W, H, cam, false);
   else if (map.getZoom() >= FLAT_MIN_ZOOM) drawPeaks(ctx, m, W, H, cam, true); // ordinary map: huts and camps only
 }
 window._drawGhost = drawGhost;
@@ -253,6 +254,7 @@ function pickPeaks(m, W, H, cam0, flat) {
     if (Math.abs(p[1] - cam.lat) > dLat || Math.abs(p[0] - cam.lon) > dLon) continue;
     const d = Math.hypot((p[0] - cam.lon) * kx, (p[1] - cam.lat) * ky);
     if (flat ? !p[4] || d > FLAT_RANGE : d > PEAK_RANGE || d < PEAK_NEAR) continue;
+    if (sim && simName && Math.hypot((p[0] - sim[0]) * kx, (p[1] - sim[1]) * ky) < 60) continue; // the chosen place carries its own name
     cand.push([d, p]);
   }
   cand.sort((a, b) => a[0] - b[0]);
@@ -679,6 +681,10 @@ function birdseye() {
 let sim = null, picking = false;
 const simEl = document.createElement('div');
 simEl.className = 'sim';
+const simNameEl = document.createElement('span');
+simNameEl.className = 'sim-name';
+simEl.appendChild(simNameEl);
+let simName = '';
 const simMarker = new maplibregl.Marker({ element: simEl, opacityWhenCovered: '1' });
 function viewPos() { return sim || (fix && fix.p) || null; }
 function renderPick() {
@@ -687,13 +693,14 @@ function renderPick() {
   b.classList.toggle('on', picking || !!sim);
   map.getCanvas().style.cursor = picking ? 'crosshair' : '';
 }
-function setSim(p) {
+function setSim(p, name) {
   sim = p; picking = false;
+  simName = (p && name) || ''; simNameEl.textContent = simName; simNameEl.hidden = !simName; peaks.key = '';
   if (p) {
     simMarker.setLngLat(p).addTo(map);
     real.ground = null; real.key = '';
     const e = groundEle(p[0], p[1]);
-    toast(`已選地點 ${p[1].toFixed(5)}°, ${p[0].toFixed(5)}°` + (e != null ? `，地形高度約 ${Math.round(e)} m` : '') + '。可按「鳥瞰」或「實景」。', 5000);
+    toast(`已選地點${simName ? '「' + simName + '」' : ''} ${p[1].toFixed(5)}°, ${p[0].toFixed(5)}°` + (e != null ? `，地形高度約 ${Math.round(e)} m` : '') + '。可按「鳥瞰」或「實景」。', 5000);
   } else {
     simMarker.remove();
     if (real.on) setRealView(false);
@@ -1157,9 +1164,9 @@ $('search-pick').addEventListener('click', () => { // back to the map: a place c
 /* Place search: summit names from the list kept in the app (works offline), then place names from OpenStreetMap's
    search service when there is a connection. Only asked when the button is pressed, never while typing. */
 let searchSeq = 0;
-function goPlace(p) {
+function goPlace(p, name) {
   openSheet(''); setRealView(false); setFollow(0);
-  setSim(p);
+  setSim(p, name);
   const cam = { center: p, zoom: Math.max(map.getZoom(), 14), bearing: map.getBearing(), pitch: map.getPitch() };
   const seq = ++fitSeq;
   map.flyTo(Object.assign({ duration: 1200 }, cam));
@@ -1183,7 +1190,7 @@ function searchRow(name, sub, p) {
   const n = document.createElement('b'), s = document.createElement('span');
   n.textContent = name; s.textContent = sub;
   b.append(n, s);
-  b.addEventListener('click', () => goPlace(p));
+  b.addEventListener('click', () => goPlace(p, sub === '座標' ? '' : name));
   $('search-list').appendChild(b);
 }
 async function runSearch() {
