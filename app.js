@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v39'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v40'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -223,6 +223,7 @@ function drawGhost(matrix) {
   // any tilted 3D view shows the summits too: bird's-eye, and the view of a place found by search
   if (real.on || (is3d && map.getPitch() > 40)) drawPeaks(ctx, m, W, H, cam, false);
   else if (map.getZoom() >= FLAT_MIN_ZOOM) drawPeaks(ctx, m, W, H, cam, true); // ordinary map: huts and camps only
+  if (!real.on && trailsOn && map.getZoom() >= 12) drawRoadNames(ctx, m, W, H);
 }
 window._drawGhost = drawGhost;
 
@@ -594,7 +595,7 @@ function realTileZoom(centerZoom, dist2d, distZ, distCenter) {
   return centerZoom - 1 + Math.log2(distCenter / Math.max(Math.hypot(dist2d, distZ), distCenter / 8));
 }
 function setTileZoomFn(fn) {
-  for (const id of Object.keys(BASES).concat(['dem', 'dem2', 'trails', 'route', 'rec'])) {
+  for (const id of Object.keys(BASES).concat(['dem', 'dem2', 'trails', 'roads', 'route', 'rec'])) {
     const s = map.getSource(id);
     if (s) s.calculateTileZoom = fn;
   }
@@ -1272,8 +1273,73 @@ let trailsOn = store.get('trails', true);
 $('opt-trails').checked = trailsOn;
 $('opt-trails').addEventListener('change', () => {
   trailsOn = $('opt-trails').checked; store.set('trails', trailsOn);
-  for (const id of ['trails-case', 'trails']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', trailsOn ? 'visible' : 'none');
+  for (const id of ['roads-case', 'roads', 'trails-case', 'trails']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', trailsOn ? 'visible' : 'none');
 });
+/* Forest roads: {n: [names], l: [[name index or -1, lon0, lat0, dlon, dlat, ...]]}. The names are written on the
+   overlay canvas, one per road in view, at the point of the road nearest the middle of the screen. */
+const roads = { named: [], sel: [], key: '', at: 0 };
+function loadRoads() {
+  fetch('roads.json').then((r) => r.json()).then((d) => {
+    const features = [], named = [];
+    for (const a of d.l) {
+      const c = [[a[1] / 1e5, a[2] / 1e5]];
+      for (let i = 3, x = a[1], y = a[2]; i < a.length; i += 2) { x += a[i]; y += a[i + 1]; c.push([x / 1e5, y / 1e5]); }
+      features.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: c } });
+      if (a[0] < 0) continue;
+      // points a name may sit on: the corners, and points between them where the corners are far apart
+      const pts = [], b = [180, 90, -180, -90];
+      for (let i = 0; i < c.length; i++) {
+        if (i) {
+          const n = Math.min(20, Math.floor(Math.hypot(c[i][0] - c[i - 1][0], c[i][1] - c[i - 1][1]) / 0.0015));
+          for (let k = 1; k <= n; k++) pts.push([c[i - 1][0] + (c[i][0] - c[i - 1][0]) * k / (n + 1), c[i - 1][1] + (c[i][1] - c[i - 1][1]) * k / (n + 1)]);
+        }
+        pts.push(c[i]);
+        b[0] = Math.min(b[0], c[i][0]); b[1] = Math.min(b[1], c[i][1]); b[2] = Math.max(b[2], c[i][0]); b[3] = Math.max(b[3], c[i][1]);
+      }
+      named.push({ name: d.n[a[0]], c: pts, b });
+    }
+    roads.named = named; roads.key = '';
+    map.getSource('roads').setData({ type: 'FeatureCollection', features });
+  }).catch(() => { setTimeout(loadRoads, 30000); });
+}
+function pickRoadNames(W, H) {
+  const bb = map.getBounds(), w = bb.getWest(), e = bb.getEast(), s = bb.getSouth(), n = bb.getNorth();
+  const best = new Map();
+  for (const r of roads.named) {
+    if (r.b[0] > e || r.b[2] < w || r.b[1] > n || r.b[3] < s) continue;
+    for (const p of r.c) {
+      if (p[0] < w || p[0] > e || p[1] < s || p[1] > n) continue;
+      const q = map.project(p);
+      if (q.x < 50 || q.x > W - 90 || q.y < 24 || q.y > H - 24) continue;
+      const d = Math.hypot(q.x - W / 2, q.y - H / 2), o = best.get(r.name);
+      if (!o || d < o.d) best.set(r.name, { d, name: r.name, lon: p[0], lat: p[1] });
+    }
+  }
+  return [...best.values()].sort((a, b) => a.d - b.d).slice(0, 8);
+}
+function drawRoadNames(ctx, m, W, H) {
+  if (!roads.named.length) return;
+  const now = performance.now(), c = map.getCenter();
+  const key = [c.lng.toFixed(4), c.lat.toFixed(4), map.getZoom().toFixed(1), Math.round(map.getBearing() / 2), Math.round(map.getPitch() / 2), W, H, is3d].join();
+  if (key !== roads.key) {
+    if (now - roads.at > 400) { roads.key = key; roads.at = now; roads.sel = pickRoadNames(W, H); }
+    else { clearTimeout(roads.again); roads.again = setTimeout(() => map.triggerRepaint(), 420); }
+  }
+  ctx.font = '700 14px system-ui, -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+  const boxes = [];
+  for (const r of roads.sel) {
+    const te = is3d ? terrainEle(r.lon, r.lat) : 0;
+    const mc = maplibregl.MercatorCoordinate.fromLngLat([r.lon, r.lat], te || 0);
+    const s = projectPt(m, mc.x, mc.y, mc.z, W, H);
+    if (!s || s[0] < 0 || s[0] > W || s[1] < 0 || s[1] > H) continue;
+    const w = ctx.measureText(r.name).width + 12;
+    if (boxes.some((b) => Math.abs(b[0] - s[0]) < (b[2] + w) / 2 && Math.abs(b[1] - s[1]) < 22)) continue;
+    boxes.push([s[0], s[1], w]);
+    ctx.strokeStyle = 'rgba(255,255,255,0.95)'; ctx.lineWidth = 4.5; ctx.strokeText(r.name, s[0], s[1]);
+    ctx.fillStyle = '#8a3c00'; ctx.fillText(r.name, s[0], s[1]);
+  }
+}
 function loadTrails() { // [[lon0, lat0, dlon, dlat, ...], ...] in 1e-5 degrees
   fetch('trails.json').then((r) => r.json()).then((lines) => {
     const features = lines.map((a) => {
@@ -1382,7 +1448,11 @@ map.on('load', () => {
   const tv = trailsOn ? 'visible' : 'none';
   map.addLayer({ id: 'trails-case', type: 'line', source: 'trails', minzoom: 11, layout: { ...round, visibility: tv }, paint: { 'line-color': '#fff', 'line-width': tw(1.8), 'line-opacity': 0.9 } });
   map.addLayer({ id: 'trails', type: 'line', source: 'trails', minzoom: 11, layout: { ...round, visibility: tv }, paint: { 'line-color': '#e53935', 'line-width': tw(1) } });
-  loadTrails();
+  // forest roads the same way, in another colour and a little wider
+  map.addSource('roads', { type: 'geojson', data: EMPTY, tolerance: 0.5 });
+  map.addLayer({ id: 'roads-case', type: 'line', source: 'roads', minzoom: 11, layout: { ...round, visibility: tv }, paint: { 'line-color': '#fff', 'line-width': tw(2.1), 'line-opacity': 0.9 } }, 'trails-case');
+  map.addLayer({ id: 'roads', type: 'line', source: 'roads', minzoom: 11, layout: { ...round, visibility: tv }, paint: { 'line-color': '#ef6c00', 'line-width': tw(1.25) } }, 'trails-case');
+  loadTrails(); loadRoads();
   map.addLayer({ id: 'route-case', type: 'line', source: 'route', layout: round, paint: { 'line-color': '#fff', 'line-width': 7, 'line-opacity': 0.85 } });
   map.addLayer({ id: 'route', type: 'line', source: 'route', layout: round, paint: { 'line-color': '#b0007a', 'line-width': 4 } });
   map.addLayer({ id: 'rec-case', type: 'line', source: 'rec', layout: round, paint: { 'line-color': '#fff', 'line-width': 6, 'line-opacity': 0.85 } });
