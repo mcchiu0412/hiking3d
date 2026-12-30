@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v46'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v47'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -1101,8 +1101,25 @@ function recordPoint() {
   if (++unsaved >= 5) saveRec();
   renderRec(true);
 }
-function renderRec(lineChanged) {
-  const n = rec.pts.length;
+// Where no position arrived for a while the track is not joined up as if walked: the gap is drawn dashed.
+const GAP_MS = 30000, GAP_M = 30;
+function recParts(pts) {
+  const feats = []; let cur = [], gaps = 0, maxGap = 0;
+  const line = (co, g) => feats.push({ type: 'Feature', properties: { g }, geometry: { type: 'LineString', coordinates: co } });
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i], q = pts[i - 1];
+    if (q && p[3] - q[3] > GAP_MS && dist(q, p) > GAP_M) {
+      gaps++; maxGap = Math.max(maxGap, p[3] - q[3]);
+      if (cur.length > 1) line(cur, 0);
+      line([[q[0], q[1]], [p[0], p[1]]], 1);
+      cur = [];
+    }
+    cur.push([p[0], p[1]]);
+  }
+  if (cur.length > 1) line(cur, 0);
+  return { data: { type: 'FeatureCollection', features: feats }, gaps, maxGap };
+}
+function renderRec(lineChanged) {  const n = rec.pts.length;
   $('r-dist').textContent = (rec.dist / 1000).toFixed(2);
   const sec = n > 1 ? Math.round((rec.pts[n - 1][3] - rec.pts[0][3]) / 1000) : 0;
   $('r-time').textContent = Math.floor(sec / 3600) + ':' + String(Math.floor(sec % 3600 / 60)).padStart(2, '0');
@@ -1113,7 +1130,10 @@ function renderRec(lineChanged) {
   $('tab-rec').textContent = rec.on ? '● 記錄中' : '記錄';
   renderPocket();
   if (lineChanged && map.getSource('rec')) {
-    map.getSource('rec').setData(n > 1 ? lineFeature(rec.pts) : EMPTY);
+    const parts = recParts(rec.pts);
+    map.getSource('rec').setData(n > 1 ? parts.data : EMPTY);
+    const s = Math.round(parts.maxGap / 1000);
+    $('r-gaps').textContent = n < 2 ? '' : (parts.gaps ? `定位中斷 ${parts.gaps} 次，最長 ${s >= 120 ? Math.round(s / 60) + ' 分鐘' : s + ' 秒'}（地圖上以虛線表示）` : '定位沒有中斷');
   }
 }
 function toGpx(name, pts) {
@@ -1500,8 +1520,9 @@ map.on('load', () => {
   loadTrails(); loadRoads();
   map.addLayer({ id: 'route-case', type: 'line', source: 'route', layout: round, paint: { 'line-color': '#fff', 'line-width': 7, 'line-opacity': 0.85 } });
   map.addLayer({ id: 'route', type: 'line', source: 'route', layout: round, paint: { 'line-color': '#b0007a', 'line-width': 4 } });
-  map.addLayer({ id: 'rec-case', type: 'line', source: 'rec', layout: round, paint: { 'line-color': '#111', 'line-width': 9 } });
-  map.addLayer({ id: 'rec', type: 'line', source: 'rec', layout: round, paint: { 'line-color': '#ffd600', 'line-width': 5.5 } });
+  map.addLayer({ id: 'rec-gap', type: 'line', source: 'rec', filter: ['==', ['get', 'g'], 1], paint: { 'line-color': '#111', 'line-width': 2.5, 'line-dasharray': [1.5, 2] } });
+  map.addLayer({ id: 'rec-case', type: 'line', source: 'rec', filter: ['==', ['get', 'g'], 0], layout: round, paint: { 'line-color': '#111', 'line-width': 9 } });
+  map.addLayer({ id: 'rec', type: 'line', source: 'rec', filter: ['==', ['get', 'g'], 0], layout: round, paint: { 'line-color': '#ffd600', 'line-width': 5.5 } });
 
   ghost.canvas = document.createElement('canvas');
   ghost.canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1';
