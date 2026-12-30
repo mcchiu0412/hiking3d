@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v49'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v50'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -1263,10 +1263,11 @@ function searchRow(name, sub, p) {
   b.addEventListener('click', () => goPlace(p, sub === '座標' ? '' : name));
   $('search-list').appendChild(b);
 }
-async function runSearch() {
+async function runSearch(online = true) { // online false: only the names built into the app, shown while typing
   const q = $('search-q').value.trim(), list = $('search-list'), note = $('search-note'), seq = ++searchSeq;
   list.textContent = ''; note.textContent = '';
   if (!q) return;
+  if (!peaks.list) note.textContent = '搜尋中…';
   let found = 0;
   const m = q.match(/^(-?\d+(?:\.\d+)?)\s*[,，\s]\s*(-?\d+(?:\.\d+)?)$/);
   if (m) { // latitude, longitude (either order when one of them can only be a longitude)
@@ -1281,9 +1282,12 @@ async function runSearch() {
     hits.sort((x, y) => (y[3] === q) - (x[3] === q) || y[2] - x[2]);
     for (const p of hits.slice(0, 8)) { searchRow(p[3], KIND_WORD[p[4] || 0] + (p[2] ? '・' + p[2] + ' m' : '') + (p[5] ? '・有取水點' : ''), [p[0], p[1]]); found++; }
   }
+  if (!online) { note.textContent = found ? '' : '內建的山名裡沒有，按「搜尋」可再查其他地名。'; return; }
   note.textContent = '搜尋地名中…';
   try {
-    const res = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=8&accept-language=zh-TW&q=' + encodeURIComponent(q));
+    const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 10000);
+    const res = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=8&accept-language=zh-TW&q=' + encodeURIComponent(q), { signal: ac.signal });
+    clearTimeout(timer);
     const rows = await res.json();
     if (seq !== searchSeq) return;
     for (const r of rows) {
@@ -1298,8 +1302,12 @@ async function runSearch() {
     note.textContent = found ? '沒有網路，只列出 App 內建的山名。' : '沒有網路，App 內建的山名裡也找不到。';
   }
 }
-$('search-go').addEventListener('click', () => { $('search-q').blur(); runSearch(); }); // blur: the keyboard goes away and the results show
-$('search-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('search-q').blur(); runSearch(); } });
+// A form: the search key of a phone keyboard submits it even while a Chinese input method is composing,
+// where a keydown for Enter may never arrive. blur: the keyboard goes away and the results show.
+$('search-form').addEventListener('submit', (e) => { e.preventDefault(); $('search-q').blur(); runSearch(); });
+// built-in names appear while typing, without pressing anything
+let searchTyping = 0;
+for (const ev of ['input', 'compositionend']) $('search-q').addEventListener(ev, () => { clearTimeout(searchTyping); searchTyping = setTimeout(() => runSearch(false), 250); });
 
 $('b-loc').addEventListener('click', () => {
   ensureCompass(); ensureAudio(); startGps();

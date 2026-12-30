@@ -22,7 +22,7 @@
 <link rel="apple-touch-icon" href="icons/yushan-180.png">
 <link rel="icon" href="icons/yushan-192.png">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=49">
+<link rel="stylesheet" href="style.css?v=50">
 </head>
 <body>
 <header id="stats">
@@ -59,10 +59,10 @@
 
   <section class="sheet" id="sheet-search" hidden>
     <h2>搜尋地點<button class="x" type="button" data-close>關閉</button></h2>
-    <div class="searchbar">
+    <form class="searchbar" id="search-form" action="#">
       <input id="search-q" type="search" maxlength="60" placeholder="山名、地名或座標（23.47, 120.957）" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false">
-      <button class="btn primary" id="search-go" type="button">搜尋</button>
-    </div>
+      <button class="btn primary" id="search-go" type="submit">搜尋</button>
+    </form>
     <div id="search-list"></div>
     <p id="search-note"></p>
     <div class="btns"><button class="btn" id="search-pick" type="button">改在地圖上點選地點</button></div>
@@ -201,7 +201,7 @@
 
 <script src="vendor/maplibre-gl.js"></script>
 <script src="vendor/qrcode.js"></script>
-<script src="app.js?v=49"></script>
-<script src="team.js?v=49"></script>
+<script src="app.js?v=50"></script>
+<script src="team.js?v=50"></script>
 </body>
 </html>
