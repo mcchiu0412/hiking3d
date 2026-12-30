@@ -5,6 +5,7 @@
   "description": "Android wrapper: shows the web app and supplies background location",
   "dependencies": {
     "@capacitor-community/background-geolocation": "^1.2.19",
+    "@capawesome-team/capacitor-android-battery-optimization": "^7.0.0",
     "@capacitor/android": "^7.0.0",
     "@capacitor/cli": "^7.0.0",
     "@capacitor/core": "^7.0.0"

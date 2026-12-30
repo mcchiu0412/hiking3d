@@ -7,7 +7,7 @@ main = os.path.join(root, 'android', 'app', 'src', 'main')
 mf = os.path.join(main, 'AndroidManifest.xml')
 s = open(mf, encoding='utf-8').read()
 add = ''
-for perm in ('ACCESS_COARSE_LOCATION', 'ACCESS_FINE_LOCATION', 'POST_NOTIFICATIONS'):
+for perm in ('ACCESS_COARSE_LOCATION', 'ACCESS_FINE_LOCATION', 'POST_NOTIFICATIONS', 'REQUEST_IGNORE_BATTERY_OPTIMIZATIONS'):
     if perm not in s:
         add += '    <uses-permission android:name="android.permission.%s" />\n' % perm
 if 'hardware.location.gps' not in s:

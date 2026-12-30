@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v47'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v48'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -1451,9 +1451,23 @@ $('rec-save').addEventListener('click', async () => {
   toast('已存入「路線 → 我的路線」');
 });
 
+// Android pauses apps with the screen off unless they are exempt from battery saving. Inside the Android app the
+// system's own one-tap question is shown when recording starts, so nobody has to find the setting.
+const NATIVE_BATT = !!(window.Capacitor && typeof Capacitor.nativePromise === 'function' &&
+  (Capacitor.PluginHeaders || []).some((h) => h.name === 'BatteryOptimization'));
+async function askBatteryExempt() {
+  if (!NATIVE_BATT) return;
+  try {
+    const r = await Capacitor.nativePromise('BatteryOptimization', 'isBatteryOptimizationEnabled', {});
+    if (r && r.enabled) {
+      toast('請在接下來的詢問選「允許」，螢幕關閉時才能不中斷地記錄。', 6000);
+      await Capacitor.nativePromise('BatteryOptimization', 'requestIgnoreBatteryOptimization', {});
+    }
+  } catch (e) { /* not available: recording still works, with possible gaps */ }
+}
 $('rec-toggle').addEventListener('click', () => {
   rec.on = !rec.on;
-  if (rec.on) { ensureCompass(); ensureAudio(); startGps(); if (!follow) setFollow(1); }
+  if (rec.on) askBatteryExempt();  if (rec.on) { ensureCompass(); ensureAudio(); startGps(); if (!follow) setFollow(1); }
   setWake(rec.on || navOn); saveRec(); renderRec(true);
 });
 $('rec-export').addEventListener('click', exportRec);
