@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v45'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v46'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -1500,8 +1500,8 @@ map.on('load', () => {
   loadTrails(); loadRoads();
   map.addLayer({ id: 'route-case', type: 'line', source: 'route', layout: round, paint: { 'line-color': '#fff', 'line-width': 7, 'line-opacity': 0.85 } });
   map.addLayer({ id: 'route', type: 'line', source: 'route', layout: round, paint: { 'line-color': '#b0007a', 'line-width': 4 } });
-  map.addLayer({ id: 'rec-case', type: 'line', source: 'rec', layout: round, paint: { 'line-color': '#fff', 'line-width': 6, 'line-opacity': 0.85 } });
-  map.addLayer({ id: 'rec', type: 'line', source: 'rec', layout: round, paint: { 'line-color': '#1565c0', 'line-width': 3.5 } });
+  map.addLayer({ id: 'rec-case', type: 'line', source: 'rec', layout: round, paint: { 'line-color': '#111', 'line-width': 9 } });
+  map.addLayer({ id: 'rec', type: 'line', source: 'rec', layout: round, paint: { 'line-color': '#ffd600', 'line-width': 5.5 } });
 
   ghost.canvas = document.createElement('canvas');
   ghost.canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1';
