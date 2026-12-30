@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v48'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v49'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -1298,7 +1298,7 @@ async function runSearch() {
     note.textContent = found ? '沒有網路，只列出 App 內建的山名。' : '沒有網路，App 內建的山名裡也找不到。';
   }
 }
-$('search-go').addEventListener('click', runSearch);
+$('search-go').addEventListener('click', () => { $('search-q').blur(); runSearch(); }); // blur: the keyboard goes away and the results show
 $('search-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('search-q').blur(); runSearch(); } });
 
 $('b-loc').addEventListener('click', () => {
