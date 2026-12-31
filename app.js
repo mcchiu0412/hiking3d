@@ -1,12 +1,12 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v53'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v54'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
 const TILE_CACHE = 'tiles-v1'; // must match TILES in sw.js
-const NET_CACHE = 'net-v1'; // must match NET in sw.js
+const NET_CACHE = 'net-v2'; // must match NET in sw.js
 const OFF_ROUTE_M = 50;
 const TW = { w: 119.3, e: 122.1, s: 21.8, n: 25.4 };
 
@@ -1397,11 +1397,16 @@ $('b-real').addEventListener('click', () => { ensureCompass(); ensureAudio(); st
   };
   hold('hover-up', 1.15); hold('hover-down', 1 / 1.15);
 }
-let trailsOn = store.get('trails', true);
-$('opt-trails').checked = trailsOn;
-$('opt-trails').addEventListener('change', () => {
-  trailsOn = $('opt-trails').checked; store.set('trails', trailsOn);
-  for (const id of NET_LAYERS) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', trailsOn ? 'visible' : 'none');
+// What is drawn bold over the base map: off, trail (mountain trails only), forest (trails and forest roads), all (every road by class).
+const NET_SHOW = { off: 0, trail: 1, forest: 2, all: 3 };
+let netMode = store.get('netMode', store.get('trails', true) ? 'trail' : 'off');
+if (!(netMode in NET_SHOW)) netMode = 'trail';
+let trailsOn = netMode !== 'off';
+const netVis = (id) => (NET_SHOW[netMode] >= (id.startsWith('trails') ? 1 : id.startsWith('roads') ? 2 : 3) ? 'visible' : 'none');
+$('opt-net').value = netMode;
+$('opt-net').addEventListener('change', () => {
+  netMode = $('opt-net').value; trailsOn = netMode !== 'off'; store.set('netMode', netMode);
+  for (const id of NET_LAYERS) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', netVis(id));
   updateNet();
 });
 /* Named forest roads: {n: [names], l: [[name index, lon0, lat0, dlon, dlat, ...]]}. The lines themselves come from the
@@ -1489,7 +1494,7 @@ function loadNet() {
     .catch(() => { setTimeout(loadNet, 30000); });
 }
 function netWanted(kind) {
-  if (!trailsOn || !net.idx || map.getZoom() < NET_MIN[kind]) return [];
+  if (!trailsOn || (kind === 's' && netMode !== 'all') || !net.idx || map.getZoom() < NET_MIN[kind]) return [];
   const b = map.getBounds(), c = map.getCenter();
   const cx = lon2x(c.lng, NET_Z), cy = lat2y(c.lat, NET_Z), R = 6; // a tilted view reaches far: keep to the tiles around the middle
   const x0 = Math.max(cx - R, lon2x(b.getWest(), NET_Z)), x1 = Math.min(cx + R, lon2x(b.getEast(), NET_Z));
@@ -1644,10 +1649,9 @@ map.on('load', () => {
   map.addSource('netS', { type: 'geojson', data: EMPTY, tolerance: 0.4 });
   const cls = ['get', 'c'];
   const tw = (k) => ['interpolate', ['linear'], ['zoom'], 11, ['*', 1.5, k], 13, ['*', 3, k], 16, ['*', 4.5, k], 18, ['*', 6, k]];
-  const tv = trailsOn ? 'visible' : 'none';
   const line = (id, source, filter, color, width, extra) => map.addLayer({
     id, type: 'line', source, ...(filter ? { filter } : {}), ...extra,
-    layout: { ...round, visibility: tv, ...(extra && extra.layout) }, paint: { 'line-color': color, 'line-width': width, ...(extra && extra.paint) },
+    layout: { ...round, visibility: netVis(id), ...(extra && extra.layout) }, paint: { 'line-color': color, 'line-width': width, ...(extra && extra.paint) },
   });
   const classColor = ['match', cls, 0, NET_COLORS[0], 1, NET_COLORS[1], 2, NET_COLORS[2], NET_COLORS[3]];
   const classW = ['match', cls, 0, 1.5, 1, 1.25, 2, 1.05, 0.9];
@@ -1664,8 +1668,8 @@ map.on('load', () => {
   // forest roads kept narrow so the two legs of a hairpin bend do not merge; trails on top
   line('roads-case', 'netA', ['==', cls, 5], '#fff', tw(1.6), { minzoom: 11, paint: { 'line-opacity': 0.9 } });
   line('roads', 'netA', ['==', cls, 5], '#ef6c00', tw(0.85), { minzoom: 11 });
-  line('trails-case', 'netA', ['==', cls, 6], '#fff', tw(1.8), { minzoom: 11, paint: { 'line-opacity': 0.9 } });
-  line('trails', 'netA', ['==', cls, 6], '#e53935', tw(1), { minzoom: 11 });
+  line('trails-case', 'netA', ['==', cls, 6], '#fff', tw(2.1), { minzoom: 11, paint: { 'line-opacity': 0.9 } });
+  line('trails', 'netA', ['==', cls, 6], '#e53935', tw(1.2), { minzoom: 11 });
   loadNet(); loadRoads();
   map.on('moveend', updateNet);
   map.addLayer({ id: 'route-case', type: 'line', source: 'route', layout: round, paint: { 'line-color': '#fff', 'line-width': 7, 'line-opacity': 0.85 } });
