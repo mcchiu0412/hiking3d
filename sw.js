@@ -1,9 +1,9 @@
 // Service worker: app shell + map tiles, so the app works without signal.
-const SHELL = 'shell-v34';
+const SHELL = 'shell-v35';
 const TILES = 'tiles-v1'; // must match TILE_CACHE in app.js
 const NET = 'net-v2'; // road and trail files under net/t and net/s; must match NET_CACHE in app.js. Rename when the data is rebuilt.
 const SHELL_FILES = [
-  './', 'index.html', 'style.css', 'app.js', 'team.js', 'manifest.webmanifest', 'peaks.json', 'huts.json', 'roads.json', 'net.json', 'net/idx.json',
+  './', 'index.html', 'style.css', 'app.js', 'team.js', 'manifest.webmanifest', 'peaks.json', 'huts.json', 
   'vendor/maplibre-gl.js', 'vendor/maplibre-gl.css', 'vendor/qrcode.js',
   'icons/yushan-180.png', 'icons/yushan-192.png', 'icons/yushan-512.png',
 ];

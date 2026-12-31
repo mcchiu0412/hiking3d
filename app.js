@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v58'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v59'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -1429,17 +1429,11 @@ $('b-real').addEventListener('click', () => { ensureCompass(); ensureAudio(); st
 const NET_SHOW = { off: 0, trail: 1, main: 2, forest: 3, all: 4 };
 // v58: off by default, and everyone moved to off once. Redrawn lines never match the base map line for line (tagging differs
 // from trail to trail), so what the base map shows whole came out in pieces; its own lines are made stronger instead.
-if (store.get('netV', 1) < 2) { store.set('netMode', 'off'); store.set('netV', 2); }
-let netMode = store.get('netMode', 'off');
-if (!(netMode in NET_SHOW)) netMode = 'off';
+// v59: the setting is gone as well. The code and the files under net/ stay, unused, in case it is wanted again.
+let netMode = 'off';
 let trailsOn = netMode !== 'off';
 const netVis = (id) => (NET_SHOW[netMode] >= (id.startsWith('trails') ? 1 : id.startsWith('net') ? 2 : id.startsWith('roads') ? 3 : 4) ? 'visible' : 'none');
-$('opt-net').value = netMode;
-$('opt-net').addEventListener('change', () => {
-  netMode = $('opt-net').value; trailsOn = netMode !== 'off'; store.set('netMode', netMode);
-  for (const id of NET_LAYERS) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', netVis(id));
-  updateNet();
-});
+
 /* Named forest roads: {n: [names], l: [[name index, lon0, lat0, dlon, dlat, ...]]}. The lines themselves come from the
    net/ files; this list is for the names, which are written on the
    overlay canvas, one per road in view, at the point of the road nearest the middle of the screen. */
@@ -1703,7 +1697,7 @@ map.on('load', () => {
   line('roads', 'netA', ['==', cls, 5], '#ef6c00', tw(0.85), { minzoom: 11 });
   line('trails-case', 'netA', ['==', cls, 6], '#fff', tw(2.1), { minzoom: 11, paint: { 'line-opacity': 0.9 } });
   line('trails', 'netA', ['==', cls, 6], '#e53935', tw(1.2), { minzoom: 11 });
-  loadNet(); loadRoads();
+  if (trailsOn) { loadNet(); loadRoads(); }
   map.on('moveend', updateNet);
   map.addLayer({ id: 'route-case', type: 'line', source: 'route', layout: round, paint: { 'line-color': '#fff', 'line-width': 7, 'line-opacity': 0.85 } });
   map.addLayer({ id: 'route', type: 'line', source: 'route', layout: round, paint: { 'line-color': '#b0007a', 'line-width': 4 } });
