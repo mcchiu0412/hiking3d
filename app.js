@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v61'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v62'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -101,9 +101,9 @@ for (const [id, b] of Object.entries(BASES)) {
 }
 // Ground colour over the base map (under the relief shading): a plain green wash, or the aerial photo shown faintly.
 const TINT = { off: null, g2: ['green', 0.5], p2: ['photo', 0.65], h2: ['relief', 0.6] };
-let tintPref = store.get('tint', 'h2');
+let tintPref = store.get('tint', 'off'); // default: the base map as it is, nothing laid over it
 tintPref = { g1: 'g2', p1: 'p2', h1: 'h2' }[tintPref] || tintPref; // the fainter variants are gone: the contrast setting thins the wash
-if (!(tintPref in TINT)) tintPref = 'h2';
+if (!(tintPref in TINT)) tintPref = 'off';
 style.layers.push({ id: 'tint-green', type: 'background', layout: { visibility: 'none' }, paint: { 'background-color': '#6cc04a', 'background-opacity': 0.3 } });
 // its own source, limited to level 15: enough for a colour wash, and the same levels the offline download saves
 const TINT_MAXZ = 15;
