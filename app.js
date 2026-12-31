@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v50'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v51'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -1147,6 +1147,20 @@ async function exportRec() {
   const file = new File([toGpx(name, rec.pts)], name + '.gpx', { type: 'application/gpx+xml' });
   if (navigator.maxTouchPoints > 0 && navigator.canShare && navigator.canShare({ files: [file] })) {
     try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  if (window.Capacitor && window.Capacitor.nativeCallback) {
+    // The Android wrapper can neither share nor save a file from the page, so hand the text over on the clipboard.
+    const text = toGpx(name, rec.pts);
+    let ok = false;
+    try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {
+      const ta = document.createElement('textarea');
+      ta.value = text; ta.style.cssText = 'position:fixed;left:0;top:0;opacity:0';
+      document.body.appendChild(ta); ta.select();
+      try { ok = document.execCommand('copy'); } catch (e2) { /* stays false */ }
+      ta.remove();
+    }
+    toast(ok ? `已把 GPX 內容複製到剪貼簿（${rec.pts.length} 點）。到 Gmail、LINE 或記事本長按貼上，就能傳出去。` : '複製失敗，這支手機暫時無法匯出。', 8000);
+    return;
   }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(file); a.download = file.name;
