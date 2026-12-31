@@ -22,7 +22,7 @@
 <link rel="apple-touch-icon" href="icons/yushan-180.png">
 <link rel="icon" href="icons/yushan-192.png">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=54">
+<link rel="stylesheet" href="style.css?v=55">
 </head>
 <body>
 <header id="stats">
@@ -189,6 +189,13 @@
         <option value="h2">依海拔上色</option>
       </select>
     </label>
+    <label class="field">地圖對比（線條與文字的清晰度）
+      <select id="contrast">
+        <option value="std">標準（原本的樣子）</option>
+        <option value="hi">加強</option>
+        <option value="max">最強</option>
+      </select>
+    </label>
     <label class="field">地形陰影（立體感）
       <select id="shade">
         <option value="off">關</option>
@@ -211,7 +218,7 @@
 
 <script src="vendor/maplibre-gl.js"></script>
 <script src="vendor/qrcode.js"></script>
-<script src="app.js?v=54"></script>
-<script src="team.js?v=54"></script>
+<script src="app.js?v=55"></script>
+<script src="team.js?v=55"></script>
 </body>
 </html>

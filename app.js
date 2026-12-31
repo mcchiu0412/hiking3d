@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v54'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v55'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -98,7 +98,7 @@ const style = {
 };
 for (const [id, b] of Object.entries(BASES)) {
   style.sources[id] = { type: 'raster', tiles: [b.url], tileSize: 256, maxzoom: b.maxzoom, attribution: b.attr };
-  style.layers.push({ id, type: 'raster', source: id, layout: { visibility: 'none' } });
+  style.layers.push({ id, type: 'raster', source: id, layout: { visibility: 'none' }, paint: id === 'photo' ? {} : { 'raster-contrast': ({ std: 0, hi: 0.3, max: 0.5 })[store.get('contrast', 'hi')] || 0 } });
 }
 // Ground colour over the base map (under the relief shading): a plain green wash, or the aerial photo shown faintly.
 const TINT = { off: null, g1: ['green', 0.3], g2: ['green', 0.5], p1: ['photo', 0.4], p2: ['photo', 0.65], h1: ['relief', 0.4], h2: ['relief', 0.6] };
@@ -120,11 +120,37 @@ style.layers.push({
     'color-relief-color': ['interpolate', ['linear'], ['elevation'], 0, '#8fd07f', 500, '#a2d47c', 1200, '#c6dc86', 2000, '#e6de92', 2800, '#ecc584', 3400, '#d6a274', 3800, '#cdbdb4', 3952, '#f4f4f4'],
   },
 });
+// Contrast. A colour wash laid over the map lightens its lines and letters as much as it colours the paper. So for more
+// contrast the wash is made thinner and its colours deeper by the same measure: white paper ends up the same colour as
+// before, while lines keep more of their darkness. The base map image itself is given more contrast as well.
+const RELIEF_STOPS = [[0, '#8fd07f'], [500, '#a2d47c'], [1200, '#c6dc86'], [2000, '#e6de92'], [2800, '#ecc584'], [3400, '#d6a274'], [3800, '#cdbdb4'], [3952, '#f4f4f4']];
+const CONTRAST = { std: [0, 1], hi: [0.3, 0.6], max: [0.5, 0.5] }; // [contrast of the base image, share of the wash opacity kept]
+let contrastPref = store.get('contrast', 'hi');
+if (!(contrastPref in CONTRAST)) contrastPref = 'hi';
+function reliefRamp(a0, a1) {
+  const out = ['interpolate', ['linear'], ['elevation']];
+  for (const [h, hex] of RELIEF_STOPS) {
+    const c = [1, 3, 5].map((i) => {
+      const t = parseInt(hex.slice(i, i + 2), 16) / 255;
+      return Math.round(255 * Math.min(1, Math.max(0, (a0 * t + a1 - a0) / a1)));
+    });
+    out.push(h, `rgb(${c[0]},${c[1]},${c[2]})`);
+  }
+  return out;
+}
+function applyContrast() {
+  for (const id of Object.keys(BASES)) if (id !== 'photo' && map.getLayer(id)) map.setPaintProperty(id, 'raster-contrast', CONTRAST[contrastPref][0]);
+  applyTint();
+}
 function applyTint() {
   const t = TINT[tintPref];
   const relief = t && t[0] === 'relief' && activeBase !== 'photo';
   map.setLayoutProperty('tint-relief', 'visibility', relief ? 'visible' : 'none');
-  if (relief) map.setPaintProperty('tint-relief', 'color-relief-opacity', t[1]);
+  if (relief) {
+    const a1 = t[1] * CONTRAST[contrastPref][1];
+    map.setPaintProperty('tint-relief', 'color-relief-color', reliefRamp(t[1], a1));
+    map.setPaintProperty('tint-relief', 'color-relief-opacity', a1);
+  }
   const photo = t && t[0] === 'photo' && activeBase !== 'photo'; // pointless on top of the photo itself
   map.setLayoutProperty('tint-green', 'visibility', t && t[0] === 'green' && activeBase !== 'photo' ? 'visible' : 'none');
   map.setLayoutProperty('tint-photo', 'visibility', photo ? 'visible' : 'none');
@@ -1611,6 +1637,8 @@ $('dl-clear').addEventListener('click', async () => {
 
 $('tint').value = tintPref;
 $('tint').addEventListener('change', () => { tintPref = $('tint').value; store.set('tint', tintPref); applyTint(); });
+$('contrast').value = contrastPref;
+$('contrast').addEventListener('change', () => { contrastPref = $('contrast').value; store.set('contrast', contrastPref); applyContrast(); });
 $('shade').value = shadePref;
 $('shade').addEventListener('change', () => {
   shadePref = $('shade').value; store.set('shade', shadePref);
