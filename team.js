@@ -140,7 +140,7 @@ async function teamJoin(code, name) {
   code = cleanCode(code); name = String(name || '').trim().slice(0, 12);
   if (!name) { toast('請先輸入暱稱，隊友才知道你是誰'); $('team-name').focus(); return false; }
   if (!validCode(code)) { toast('隊伍代碼應為 6 碼（不含 0、1、O、I、L）'); return false; }
-  if (!window.isSecureContext || !crypto.subtle) { toast('這個瀏覽器無法使用隊伍功能（需要 https）'); return false; }
+  if (!window.isSecureContext || !crypto.subtle) { toast('這支手機無法使用隊伍功能'); return false; }
   if (team.on) await teamLeave(true);
   $('team-join').disabled = $('team-create').disabled = true;
   try {

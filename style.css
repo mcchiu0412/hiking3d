@@ -150,16 +150,6 @@ body.real .maplibregl-ctrl-scale { display: none; } /* a scale bar means nothing
   position: absolute; left: 50%; width: 36px; height: 36px; margin: 0 0 -18px -18px; border-radius: 50%;
   background: #1f6f54; border: 4px solid #fff; box-shadow: 0 1px 5px rgba(0,0,0,.5); pointer-events: none;
 }
-/* pocket lock: black screen that stays on while recording */
-#pocket {
-  position: fixed; inset: 0; z-index: 100; background: #000; color: #5a5a5a; display: flex; align-items: center; justify-content: center;
-  text-align: center; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none;
-}
-#pocket[hidden] { display: none; }
-#pocket b { display: block; font-size: 22px; margin-bottom: 10px; }
-#pocket span { font-size: 14px; line-height: 1.6; }
-#pocket.hold { color: #1f9d72; }
-
 /* team: position sharing */
 #tabs button { font-size: 14px; padding: 0 2px; white-space: nowrap; }
 #tabs button.team-on { color: #1565c0; }
@@ -230,7 +220,3 @@ body.real .maplibregl-ctrl-scale { display: none; } /* a scale bar means nothing
   #hover-box button { height: 34px; }
   #hover-track { height: max(70px, calc(100dvh - 170px)); }
 }
-
-.legend { display: flex; flex-wrap: wrap; gap: 4px 12px; }
-.legend span { white-space: nowrap; }
-.legend i { display: inline-block; width: 18px; height: 5px; border-radius: 3px; margin-right: 4px; vertical-align: middle; }

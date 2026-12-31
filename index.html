@@ -22,7 +22,7 @@
 <link rel="apple-touch-icon" href="icons/yushan-180.png">
 <link rel="icon" href="icons/yushan-192.png">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=60">
+<link rel="stylesheet" href="style.css?v=61">
 </head>
 <body>
 <header id="stats">
@@ -66,7 +66,7 @@
     <div id="search-list"></div>
     <p id="search-note"></p>
     <div class="btns"><button class="btn" id="search-pick" type="button">改在地圖上點選地點</button></div>
-    <p class="hint">點選結果後，地圖會移到那裡並標上記號，接著可按「鳥瞰」或「實景」從那個地點看出去；右側按鍵變成「清除」，按一下就回到你的 GPS 位置。山名內建在 App 裡，沒有網路也能搜尋；其他地名會把你輸入的文字送到 OpenStreetMap 的搜尋服務查詢。</p>
+    <p class="hint">選好地點後可按「鳥瞰」或「實景」從那裡看出去，按「清除」回到自己的位置。山名離線也能搜尋；其他地名會送到 OpenStreetMap 查詢。</p>
   </section>
 
   <section class="sheet" id="sheet-route" hidden>
@@ -84,7 +84,7 @@
     <div class="btns">
       <label class="btn primary">加入 GPX 檔<input id="gpx-file" type="file" multiple hidden></label>
     </div>
-    <p class="hint">加入過的 GPX 會保存在這支手機，下次直接從列表點選，不必重新載入。選擇路線只會把它畫在地圖上；按「開始導航」後才會顯示剩餘距離與爬升，離開路線超過 50 公尺會發出提醒，導航期間螢幕保持開啟。</p>
+    <p class="hint">導航時顯示剩餘距離與爬升，離開路線超過 50 公尺會提醒。</p>
   </section>
 
   <section class="sheet" id="sheet-rec" hidden>
@@ -111,7 +111,7 @@
       <h3>或加入山友建立的隊伍</h3>
       <label class="field">隊伍代碼 <input id="team-code" type="text" maxlength="6" placeholder="6 碼" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false"></label>
       <div class="btns"><button class="btn primary" id="team-join" type="button">加入隊伍</button></div>
-      <p class="hint">加入後，隊友會在地圖上看到彼此的位置、最後回報時間與走過的軌跡。位置先在手機上加密才送出，只有知道隊伍代碼的人看得到；離開隊伍就停止分享。需要手機網路：沒有訊號時收不到也送不出位置，恢復後自動補上。和記錄軌跡一樣，螢幕關閉或切到其他 App 時會暫停。</p>
+      <p class="hint">隊友會在地圖上看到彼此的位置與軌跡。位置經過加密，只有知道隊伍代碼的人看得到；離開隊伍就停止分享。需要手機網路。</p>
     </div>
     <div id="team-on" hidden>
       <p class="codeline">隊伍代碼 <b id="team-code-show"></b></p>
@@ -134,13 +134,13 @@
       </label>
       <label class="radio"><input type="checkbox" id="team-trails"> 顯示隊友走過的軌跡</label>
       <div class="btns"><button class="btn danger" id="team-leave" type="button">離開隊伍</button></div>
-      <p class="hint">隊友離你超過提醒距離，或超過 10 分鐘沒有回報位置時，會發出聲音與提示。超過 5 分鐘沒回報的隊友以灰色顯示在最後回報的位置。分享期間螢幕保持開啟。</p>
+      <p class="hint">隊友超過提醒距離，或 10 分鐘沒有回報位置時會提醒。5 分鐘沒回報的隊友以灰色顯示。</p>
     </div>
   </section>
 
   <section class="sheet" id="sheet-offline" hidden>
     <h2>離線地圖<button class="x" type="button" data-close>關閉</button></h2>
-    <p>出發前在有網路的地方下載，山上沒訊號也能看地圖與 3D 地形。看過的地方也會自動保留。「地表顏色」選衛星影像色時，會連同影像一起下載。</p>
+    <p class="hint">出發前先下載，山上沒訊號也能看地圖與 3D 地形。看過的地方會自動保留。</p>
     <label class="field">最細層級
       <select id="dl-zoom">
         <option value="15">一般（較省空間）</option>
@@ -160,32 +160,28 @@
   </section>
 
   <section class="sheet" id="sheet-layers" hidden>
-    <h2>設定（底圖與地形）<button class="x" type="button" data-close>關閉</button></h2>
-    <label class="radio"><input type="radio" name="base" value="auto"> 自動（在台灣用魯地圖，其他地區用 OpenTopoMap）</label>
+    <h2>設定<button class="x" type="button" data-close>關閉</button></h2>
+    <label class="radio"><input type="radio" name="base" value="auto"> 自動（台灣用魯地圖，國外用 OpenTopoMap）</label>
     <label class="radio"><input type="radio" name="base" value="rudy"> 台灣・魯地圖（登山等高線圖）</label>
     <label class="radio"><input type="radio" name="base" value="photo"> 台灣・正射影像（國土測繪中心）</label>
     <label class="radio"><input type="radio" name="base" value="topo"> 全球・OpenTopoMap</label>
-    <p class="hint" id="base-now"></p>
-    <label class="radio"><input type="checkbox" id="opt-3d" checked> 3D 立體地形（關閉後為平面地圖）</label>
-    <label class="field">地表顏色（疊在魯地圖上）
+    <label class="radio"><input type="checkbox" id="opt-3d" checked> 3D 立體地形</label>
+    <label class="field">地表顏色
       <select id="tint">
-        <option value="off">無（原本的白底）</option>
-        <option value="g1">淡綠</option>
-        <option value="g2">綠</option>
-        <option value="p1">衛星影像色（淡）</option>
-        <option value="p2">衛星影像色</option>
-        <option value="h1">依海拔上色（淡）</option>
+        <option value="off">無</option>
         <option value="h2">依海拔上色</option>
+        <option value="p2">衛星影像色</option>
+        <option value="g2">綠色</option>
       </select>
     </label>
-    <label class="field">地圖對比（道路、線條與文字的清晰度）
+    <label class="field">地圖對比
       <select id="contrast">
-        <option value="std">標準（原本的樣子）</option>
+        <option value="std">標準</option>
         <option value="hi">加強</option>
         <option value="max">最強</option>
       </select>
     </label>
-    <label class="field">地形陰影（立體感）
+    <label class="field">地形陰影
       <select id="shade">
         <option value="off">關</option>
         <option value="mid">中</option>
@@ -194,8 +190,6 @@
     </label>
   </section>
 </main>
-
-<div id="pocket" hidden><div><b id="pocket-info"></b><span>畫面已鎖定，持續記錄中<br>長按 2 秒解鎖</span></div></div>
 
 <nav id="tabs">
   <button type="button" data-sheet="route">路線</button>
@@ -207,7 +201,7 @@
 
 <script src="vendor/maplibre-gl.js"></script>
 <script src="vendor/qrcode.js"></script>
-<script src="app.js?v=60"></script>
-<script src="team.js?v=60"></script>
+<script src="app.js?v=61"></script>
+<script src="team.js?v=61"></script>
 </body>
 </html>

@@ -1,9 +1,8 @@
 // Service worker: app shell + map tiles, so the app works without signal.
-const SHELL = 'shell-v36';
+const SHELL = 'shell-v37';
 const TILES = 'tiles-v1'; // must match TILE_CACHE in app.js
-const NET = 'net-v2'; // road and trail files under net/t and net/s; must match NET_CACHE in app.js. Rename when the data is rebuilt.
 const SHELL_FILES = [
-  './', 'index.html', 'style.css', 'app.js', 'team.js', 'manifest.webmanifest', 'peaks.json', 'huts.json', 
+  './', 'index.html', 'style.css', 'app.js', 'team.js', 'manifest.webmanifest', 'peaks.json', 'huts.json',
   'vendor/maplibre-gl.js', 'vendor/maplibre-gl.css', 'vendor/qrcode.js',
   'icons/yushan-180.png', 'icons/yushan-192.png', 'icons/yushan-512.png',
 ];
@@ -18,7 +17,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil((async () => {
     for (const k of await caches.keys()) {
-      if (k !== SHELL && k !== TILES && k !== NET) await caches.delete(k);
+      if (k !== SHELL && k !== TILES) await caches.delete(k);
     }
     await self.clients.claim();
   })());
@@ -38,24 +37,6 @@ self.addEventListener('fetch', (e) => {
       try {
         const res = await fetch(req);
         if (res.ok) cache.put(req.url, res.clone()).catch(() => {});
-        return res;
-      } catch (err) {
-        return Response.error();
-      }
-    })());
-    return;
-  }
-
-  if (url.origin === self.location.origin && /\/net\/[ts]\/[\d_]+\.json$/.test(url.pathname)) {
-    // Road and trail files: saved copy first, kept across app updates so a downloaded area stays usable offline.
-    e.respondWith((async () => {
-      const cache = await caches.open(NET);
-      const key = url.origin + url.pathname;
-      const hit = await cache.match(key);
-      if (hit) return hit;
-      try {
-        const res = await fetch(req);
-        if (res.ok) cache.put(key, res.clone()).catch(() => {});
         return res;
       } catch (err) {
         return Response.error();

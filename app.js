@@ -1,12 +1,11 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v60'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v61'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
 const TILE_CACHE = 'tiles-v1'; // must match TILES in sw.js
-const NET_CACHE = 'net-v2'; // must match NET in sw.js
 const OFF_ROUTE_M = 50;
 const TW = { w: 119.3, e: 122.1, s: 21.8, n: 25.4 };
 
@@ -101,11 +100,10 @@ for (const [id, b] of Object.entries(BASES)) {
   style.layers.push({ id, type: 'raster', source: id, layout: { visibility: 'none' }, paint: id === 'photo' ? {} : { 'raster-contrast': ({ hi: 0.35, max: 0.55 })[store.get('contrast', 'hi')] || 0, 'raster-saturation': ({ hi: 0.45, max: 0.8 })[store.get('contrast', 'hi')] || 0 } });
 }
 // Ground colour over the base map (under the relief shading): a plain green wash, or the aerial photo shown faintly.
-const TINT = { off: null, g1: ['green', 0.3], g2: ['green', 0.5], p1: ['photo', 0.4], p2: ['photo', 0.65], h1: ['relief', 0.4], h2: ['relief', 0.6] };
+const TINT = { off: null, g2: ['green', 0.5], p2: ['photo', 0.65], h2: ['relief', 0.6] };
 let tintPref = store.get('tint', 'h2');
+tintPref = { g1: 'g2', p1: 'p2', h1: 'h2' }[tintPref] || tintPref; // the fainter variants are gone: the contrast setting thins the wash
 if (!(tintPref in TINT)) tintPref = 'h2';
-// v53: the faint aerial photo, the default until then, looked grey in the mountains; move its users to colour by height once
-if (store.get('tintV', 1) < 2) { if (tintPref === 'p1') { tintPref = 'h2'; store.set('tint', tintPref); } store.set('tintV', 2); }
 style.layers.push({ id: 'tint-green', type: 'background', layout: { visibility: 'none' }, paint: { 'background-color': '#6cc04a', 'background-opacity': 0.3 } });
 // its own source, limited to level 15: enough for a colour wash, and the same levels the offline download saves
 const TINT_MAXZ = 15;
@@ -197,7 +195,6 @@ function applyBase() {
   if (want !== activeBase) {
     activeBase = want;
     for (const id of Object.keys(BASES)) map.setLayoutProperty(id, 'visibility', id === want ? 'visible' : 'none');
-    $('base-now').textContent = '目前使用：' + BASES[want].name;
     applyTint();
   }
 }
@@ -283,7 +280,6 @@ function drawGhost(matrix) {
   // any tilted 3D view shows the summits too: bird's-eye, and the view of a place found by search
   if (real.on || (is3d && map.getPitch() > 40)) drawPeaks(ctx, m, W, H, cam, false);
   else if (map.getZoom() >= FLAT_MIN_ZOOM) drawPeaks(ctx, m, W, H, cam, true); // ordinary map: huts and camps only
-  if (!real.on && trailsOn && map.getZoom() >= 12) drawRoadNames(ctx, m, W, H);
 }
 window._drawGhost = drawGhost;
 
@@ -495,7 +491,7 @@ function startNativeGps() {
 function startGps() {
   if (watchId != null) return;
   if (NATIVE_GPS) { startNativeGps(); return; }
-  if (!('geolocation' in navigator)) { toast('這個瀏覽器不支援定位'); gpsStatus('這個瀏覽器不支援定位'); return; }
+  if (!('geolocation' in navigator)) { toast('這支手機不支援定位'); gpsStatus('這支手機不支援定位'); return; }
   if (!window.isSecureContext) { toast('定位需要 https 連線'); gpsStatus('定位需要 https 連線'); return; }
   gpsStatus('定位中…');
   watchId = navigator.geolocation.watchPosition(onFix, onGpsError, GPS_OPT);
@@ -507,13 +503,13 @@ function startGps() {
     if (fix || watchId == null) return;
     stopWatch();
     if (++gpsTries <= 3) { startGps(); gpsStatus(`定位中…（已等 ${gpsTries * 20} 秒，重試第 ${gpsTries} 次）`); }
-    else { gpsTries = 0; gpsStatus('定位沒有回應（系統未回報位置，也未回報錯誤）'); toast('手機一直沒有回報位置。請確認「設定 → 隱私權與安全性 → 定位服務」已開啟，再按一次「定位」。', 9000); }
+    else { gpsTries = 0; gpsStatus('定位沒有回應（系統未回報位置，也未回報錯誤）'); toast('手機一直沒有回報位置。請確認定位服務已開啟，再按一次「定位」。', 9000); }
   }, 20000);
 }
 function onGpsError(err) {
   const detail = `代碼 ${err.code}` + (err.message ? `：${err.message}` : '');
   if (err.code === 1) {
-    toast('定位權限被拒絕。iPhone：設定 → 隱私權與安全性 → 定位服務 →「Safari 網站」選「使用 App 期間」；Android：瀏覽器的網站設定允許位置。', 10000);
+    toast('定位權限被拒絕。請到手機的設定，允許這個 App 使用位置。', 8000);
     gpsStatus(`定位被拒絕（${detail}）`);
     stopWatch(); clearTimeout(gpsDog); setFollow(0);
   } else if (!fix) {
@@ -679,7 +675,7 @@ function realTileZoom(centerZoom, dist2d, distZ, distCenter) {
   return centerZoom - 1 + Math.log2(distCenter / Math.max(Math.hypot(dist2d, distZ), distCenter / 8));
 }
 function setTileZoomFn(fn) {
-  for (const id of Object.keys(BASES).concat(['phototint', 'dem', 'dem2', 'dem3', 'net0', 'netA', 'netS', 'route', 'rec'])) {
+  for (const id of Object.keys(BASES).concat(['phototint', 'dem', 'dem2', 'dem3', 'route', 'rec'])) {
     const s = map.getSource(id);
     if (s) s.calculateTileZoom = fn;
   }
@@ -868,7 +864,7 @@ async function addToLibrary(data) {
   try { await lib.put(item); await loadLibrary(); }
   catch (e) {
     library = [item].concat(library.filter((r) => r.id !== item.id)); renderRouteList();
-    toast('這個瀏覽器無法保存路線（可能是私密瀏覽模式），關閉後需重新加入。', 6000);
+    toast('無法保存路線，關閉 App 後需重新加入。', 6000);
   }
   return item;
 }
@@ -1119,17 +1115,7 @@ let wakeWarned = false;
 function wakeWarn() {
   if (wakeWarned) return;
   wakeWarned = true;
-  toast('這支手機無法由網頁保持螢幕開啟。請到系統設定把「自動鎖定」改成「永不」，否則螢幕一關記錄就會中斷。', 9000);
-}
-// Pocket lock: the screen stays on (a web page gets no GPS once it is off) but goes black and ignores touches.
-let pocketTimer = 0;
-function setPocket(on) {
-  $('pocket').hidden = !on;
-  if (on) { openSheet(''); setWake(true); renderPocket(); }
-}
-function renderPocket() {
-  if ($('pocket').hidden) return;
-  $('pocket-info').textContent = (rec.on ? '記錄中 ' : '記錄已暫停 ') + (rec.dist / 1000).toFixed(2) + ' km';
+  toast('無法保持螢幕開啟。', 5000);
 }
 function saveRec() { unsaved = 0; if (!store.set('rec', rec)) toast('儲存空間不足，請先匯出軌跡'); }
 function recordPoint() {
@@ -1139,7 +1125,7 @@ function recordPoint() {
   if (last) {
     d = dist(last, fix.p); if (d < 5) return;
     const gap = fix.t - last[3];
-    if (gap > 180000) toast(`記錄中斷了 ${Math.round(gap / 60000)} 分鐘（螢幕關閉或 App 被關掉期間收不到定位），已從目前位置接續。`, 8000);
+    if (gap > 180000) toast(`記錄中斷了 ${Math.round(gap / 60000)} 分鐘，已從目前位置接續。`, 8000);
   }
   rec.pts.push([+fix.p[0].toFixed(6), +fix.p[1].toFixed(6), fix.alt == null ? null : +fix.alt.toFixed(1), fix.t]);
   rec.dist += d;
@@ -1164,7 +1150,8 @@ function recParts(pts) {
   if (cur.length > 1) line(cur, 0);
   return { data: { type: 'FeatureCollection', features: feats }, gaps, maxGap };
 }
-function renderRec(lineChanged) {  const n = rec.pts.length;
+function renderRec(lineChanged) {
+  const n = rec.pts.length;
   $('r-dist').textContent = (rec.dist / 1000).toFixed(2);
   const sec = n > 1 ? Math.round((rec.pts[n - 1][3] - rec.pts[0][3]) / 1000) : 0;
   $('r-time').textContent = Math.floor(sec / 3600) + ':' + String(Math.floor(sec % 3600 / 60)).padStart(2, '0');
@@ -1173,7 +1160,6 @@ function renderRec(lineChanged) {  const n = rec.pts.length;
   $('rec-export').disabled = n < 2; $('rec-save').disabled = n < 2; $('rec-clear').disabled = n === 0;
   $('tab-rec').classList.toggle('live', rec.on);
   $('tab-rec').textContent = rec.on ? '● 記錄中' : '記錄';
-  renderPocket();
   if (lineChanged && map.getSource('rec')) {
     const parts = recParts(rec.pts);
     map.getSource('rec').setData(n > 1 ? parts.data : EMPTY);
@@ -1251,25 +1237,20 @@ async function download(b) {
   const base = BASES[activeBase];
   const zmax = Math.min(+$('dl-zoom').value, base.maxzoom);
   const withPhoto = !!TINT[tintPref] && TINT[tintPref][0] === 'photo' && activeBase !== 'photo'; // the ground colour layer
-  const roadFiles = []; // the road and trail files of the area; streets only when the map itself is saved that deep
-  if (net.idx) for (const kind of zmax >= 13 ? ['t', 's'] : ['t']) {
-    for (const k of listTiles(b, '{x}_{y}', NET_Z, NET_Z)) if (net.idx[kind].has(k)) roadFiles.push(netUrl(kind, k));
-  }
-  const urls = listTiles(b, base.url, 7, zmax).concat(listTiles(b, DEM_URL, 6, DEM_MAXZ), withPhoto ? listTiles(b, BASES.photo.url, 7, Math.min(zmax, TINT_MAXZ)) : [], roadFiles);
+  const urls = listTiles(b, base.url, 7, zmax).concat(listTiles(b, DEM_URL, 6, DEM_MAXZ), withPhoto ? listTiles(b, BASES.photo.url, 7, Math.min(zmax, TINT_MAXZ)) : []);
   const status = $('dl-status');
   if (urls.length > 8000) { status.textContent = `範圍太大（${urls.length} 張圖磚）。請放大地圖縮小範圍，或降低「最細層級」。`; return; }
-  if (!('caches' in window)) { status.textContent = '這個瀏覽器不支援離線儲存（需以 HTTPS 開啟）。'; return; }
-  if (!confirm(`將下載 ${urls.length} 張圖磚（${base.name}＋地形${withPhoto ? '＋衛星影像色' : ''}${roadFiles.length ? '＋道路步道' : ''}），約 ${Math.max(1, Math.round(urls.length * 0.04))} MB。要開始嗎？`)) return;
+  if (!('caches' in window)) { status.textContent = '這支手機不支援離線儲存。'; return; }
+  if (!confirm(`將下載 ${urls.length} 張圖磚（${base.name}＋地形${withPhoto ? '＋衛星影像色' : ''}），約 ${Math.max(1, Math.round(urls.length * 0.04))} MB。要開始嗎？`)) return;
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   dlBusy = true; dlAbort = false;
   const prog = $('dl-prog');
   prog.hidden = false; prog.max = urls.length; prog.value = 0; $('dl-cancel').hidden = false;
-  const tileCache = await caches.open(TILE_CACHE), netCache = await caches.open(NET_CACHE);
+  const cache = await caches.open(TILE_CACHE);
   let done = 0, failed = 0, next = 0;
   const worker = async () => {
     while (next < urls.length && !dlAbort) {
       const u = urls[next++];
-      const cache = u.startsWith(location.origin) ? netCache : tileCache;
       try {
         if (!(await cache.match(u, { ignoreVary: true }))) {
           const r = await fetch(u, { mode: 'cors' });
@@ -1424,140 +1405,7 @@ $('b-real').addEventListener('click', () => { ensureCompass(); ensureAudio(); st
   };
   hold('hover-up', 1.15); hold('hover-down', 1 / 1.15);
 }
-// What is drawn bold over the base map: off, trail (mountain trails only), main (trails and the numbered public roads),
-// forest (those and forest roads), all (every road by class).
-const NET_SHOW = { off: 0, trail: 1, main: 2, forest: 3, all: 4 };
-// v58: off by default, and everyone moved to off once. Redrawn lines never match the base map line for line (tagging differs
-// from trail to trail), so what the base map shows whole came out in pieces; its own lines are made stronger instead.
-// v59: the setting is gone as well. The code and the files under net/ stay, unused, in case it is wanted again.
-let netMode = 'off';
-let trailsOn = netMode !== 'off';
-const netVis = (id) => (NET_SHOW[netMode] >= (id.startsWith('trails') ? 1 : id.startsWith('net') ? 2 : id.startsWith('roads') ? 3 : 4) ? 'visible' : 'none');
-
-/* Named forest roads: {n: [names], l: [[name index, lon0, lat0, dlon, dlat, ...]]}. The lines themselves come from the
-   net/ files; this list is for the names, which are written on the
-   overlay canvas, one per road in view, at the point of the road nearest the middle of the screen. */
-const roads = { named: [], sel: [], key: '', at: 0 };
-function loadRoads() {
-  fetch('roads.json').then((r) => r.json()).then((d) => {
-    const named = [];
-    for (const a of d.l) {
-      const c = [[a[1] / 1e5, a[2] / 1e5]];
-      for (let i = 3, x = a[1], y = a[2]; i < a.length; i += 2) { x += a[i]; y += a[i + 1]; c.push([x / 1e5, y / 1e5]); }
-      if (a[0] < 0) continue;
-      // points a name may sit on: the corners, and points between them where the corners are far apart
-      const pts = [], b = [180, 90, -180, -90];
-      for (let i = 0; i < c.length; i++) {
-        if (i) {
-          const n = Math.min(20, Math.floor(Math.hypot(c[i][0] - c[i - 1][0], c[i][1] - c[i - 1][1]) / 0.0015));
-          for (let k = 1; k <= n; k++) pts.push([c[i - 1][0] + (c[i][0] - c[i - 1][0]) * k / (n + 1), c[i - 1][1] + (c[i][1] - c[i - 1][1]) * k / (n + 1)]);
-        }
-        pts.push(c[i]);
-        b[0] = Math.min(b[0], c[i][0]); b[1] = Math.min(b[1], c[i][1]); b[2] = Math.max(b[2], c[i][0]); b[3] = Math.max(b[3], c[i][1]);
-      }
-      named.push({ name: d.n[a[0]], c: pts, b });
-    }
-    roads.named = named; roads.key = '';
-  }).catch(() => { setTimeout(loadRoads, 30000); });
-}
-function pickRoadNames(W, H) {
-  const bb = map.getBounds(), w = bb.getWest(), e = bb.getEast(), s = bb.getSouth(), n = bb.getNorth();
-  const best = new Map();
-  for (const r of roads.named) {
-    if (r.b[0] > e || r.b[2] < w || r.b[1] > n || r.b[3] < s) continue;
-    for (const p of r.c) {
-      if (p[0] < w || p[0] > e || p[1] < s || p[1] > n) continue;
-      const q = map.project(p);
-      if (q.x < 50 || q.x > W - 90 || q.y < 24 || q.y > H - 24) continue;
-      const d = Math.hypot(q.x - W / 2, q.y - H / 2), o = best.get(r.name);
-      if (!o || d < o.d) best.set(r.name, { d, name: r.name, lon: p[0], lat: p[1] });
-    }
-  }
-  return [...best.values()].sort((a, b) => a.d - b.d).slice(0, 8);
-}
-function drawRoadNames(ctx, m, W, H) {
-  if (!roads.named.length) return;
-  const now = performance.now(), c = map.getCenter();
-  const key = [c.lng.toFixed(4), c.lat.toFixed(4), map.getZoom().toFixed(1), Math.round(map.getBearing() / 2), Math.round(map.getPitch() / 2), W, H, is3d].join();
-  if (key !== roads.key) {
-    if (now - roads.at > 400) { roads.key = key; roads.at = now; roads.sel = pickRoadNames(W, H); }
-    else { clearTimeout(roads.again); roads.again = setTimeout(() => map.triggerRepaint(), 420); }
-  }
-  ctx.font = '700 14px system-ui, -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif';
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
-  const boxes = [];
-  for (const r of roads.sel) {
-    const te = is3d ? terrainEle(r.lon, r.lat) : 0;
-    const mc = maplibregl.MercatorCoordinate.fromLngLat([r.lon, r.lat], te || 0);
-    const s = projectPt(m, mc.x, mc.y, mc.z, W, H);
-    if (!s || s[0] < 0 || s[0] > W || s[1] < 0 || s[1] > H) continue;
-    const w = ctx.measureText(r.name).width + 12;
-    if (boxes.some((b) => Math.abs(b[0] - s[0]) < (b[2] + w) / 2 && Math.abs(b[1] - s[1]) < 22)) continue;
-    boxes.push([s[0], s[1], w]);
-    ctx.strokeStyle = 'rgba(255,255,255,0.95)'; ctx.lineWidth = 4.5; ctx.strokeText(r.name, s[0], s[1]);
-    ctx.fillStyle = '#8a3c00'; ctx.fillText(r.name, s[0], s[1]);
-  }
-}
-/* Roads and trails drawn over the base map. Lines are [class, id, lon0, lat0, dlon, dlat, ...] in 1e-5 degrees (net.json
-   has no id). Files net/t/X_Y.json (classified and minor through roads, forest roads, trails) and net/s/X_Y.json (other streets) are zoom-12
-   tiles; the ones around the middle of the view are loaded as the map moves, and a line lying in several tiles is drawn once. */
-const NET_COLORS = ['#1b5e20', '#1565c0', '#795548', '#37474f'];
-const NET_LAYERS = ['st-case', 'st', 'un-case', 'un', 'net0-case', 'net0', 'net-case', 'net', 'roads-case', 'roads', 'trails-case', 'trails'];
-const NET_Z = 12, NET_MIN = { t: 10.8, s: 12.3 }, NET_MAX = { t: 24, s: 12 };
-const net = { idx: null, tiles: new Map(), key: { t: '', s: '' }, timer: 0 };
-const netUrl = (kind, k) => new URL(`net/${kind}/${k}.json`, location.href).href;
-function netLine(a, from) {
-  const c = [[a[from] / 1e5, a[from + 1] / 1e5]];
-  for (let i = from + 2, x = a[from], y = a[from + 1]; i < a.length; i += 2) { x += a[i]; y += a[i + 1]; c.push([x / 1e5, y / 1e5]); }
-  return { type: 'Feature', properties: { c: a[0] }, geometry: { type: 'LineString', coordinates: c } };
-}
-function loadNet() {
-  fetch('net.json').then((r) => r.json()).then((d) => {
-    map.getSource('net0').setData({ type: 'FeatureCollection', features: d.l.map((a) => netLine(a, 1)) });
-  }).catch(() => {});
-  fetch('net/idx.json').then((r) => r.json()).then((d) => { net.idx = { t: new Set(d.t), s: new Set(d.s) }; updateNet(); })
-    .catch(() => { setTimeout(loadNet, 30000); });
-}
-function netWanted(kind) {
-  if (!trailsOn || (kind === 's' && netMode !== 'all') || !net.idx || map.getZoom() < NET_MIN[kind]) return [];
-  const b = map.getBounds(), c = map.getCenter();
-  const cx = lon2x(c.lng, NET_Z), cy = lat2y(c.lat, NET_Z), R = 6; // a tilted view reaches far: keep to the tiles around the middle
-  const x0 = Math.max(cx - R, lon2x(b.getWest(), NET_Z)), x1 = Math.min(cx + R, lon2x(b.getEast(), NET_Z));
-  const y0 = Math.max(cy - R, lat2y(b.getNorth(), NET_Z)), y1 = Math.min(cy + R, lat2y(b.getSouth(), NET_Z));
-  const out = [];
-  for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) if (net.idx[kind].has(x + '_' + y)) out.push([Math.hypot(x - cx, y - cy), x + '_' + y]);
-  return out.sort((p, q) => p[0] - q[0]).slice(0, NET_MAX[kind]).map((p) => p[1]);
-}
-function updateNet() {
-  clearTimeout(net.timer);
-  net.timer = setTimeout(() => {
-    if (!map.getSource('netA')) return;
-    const keep = new Set();
-    for (const kind of ['t', 's']) {
-      const want = netWanted(kind), ready = [];
-      for (const k of want) {
-        const id = kind + '/' + k; keep.add(id);
-        let e = net.tiles.get(id);
-        if (e && e.err && Date.now() - e.err > 30000) e = null; // a failed file is asked for again after half a minute
-        if (!e) {
-          e = { f: null, err: 0 }; net.tiles.set(id, e);
-          const cell = e;
-          fetch(netUrl(kind, k)).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
-            .then((lines) => { cell.f = lines.map((a) => [a[1], netLine(a, 2)]); updateNet(); })
-            .catch(() => { cell.err = Date.now(); });
-        }
-        if (e.f) ready.push(k);
-      }
-      const key = ready.join();
-      if (key === net.key[kind]) continue;
-      net.key[kind] = key;
-      const seen = new Set(), features = [];
-      for (const k of ready) for (const [id, f] of net.tiles.get(kind + '/' + k).f) if (!seen.has(id)) { seen.add(id); features.push(f); }
-      map.getSource(kind === 't' ? 'netA' : 'netS').setData({ type: 'FeatureCollection', features });
-    }
-    if (net.tiles.size > 90) for (const id of [...net.tiles.keys()]) { if (net.tiles.size <= 60) break; if (!keep.has(id)) net.tiles.delete(id); }
-  }, 150);
-}$('opt-3d').addEventListener('change', () => { setRealView(false); set3d($('opt-3d').checked); });
+$('opt-3d').addEventListener('change', () => { setRealView(false); set3d($('opt-3d').checked); });
 $('gpx-file').addEventListener('change', async (ev) => {
   const files = Array.from(ev.target.files);
   ev.target.value = '';
@@ -1611,15 +1459,10 @@ async function askBatteryExempt() {
 }
 $('rec-toggle').addEventListener('click', () => {
   rec.on = !rec.on;
-  if (rec.on) askBatteryExempt();  if (rec.on) { ensureCompass(); ensureAudio(); startGps(); if (!follow) setFollow(1); }
+  if (rec.on) { askBatteryExempt(); ensureCompass(); ensureAudio(); startGps(); if (!follow) setFollow(1); }
   setWake(rec.on || navOn); saveRec(); renderRec(true);
 });
 $('rec-export').addEventListener('click', exportRec);
-const pocketDown = (e) => { e.preventDefault(); clearTimeout(pocketTimer); $('pocket').classList.add('hold'); pocketTimer = setTimeout(() => { $('pocket').classList.remove('hold'); setPocket(false); }, 2000); };
-const pocketUp = () => { clearTimeout(pocketTimer); $('pocket').classList.remove('hold'); };
-$('pocket').addEventListener('pointerdown', pocketDown);
-['pointerup', 'pointercancel', 'pointerleave'].forEach((t) => $('pocket').addEventListener(t, pocketUp));
-$('pocket').addEventListener('contextmenu', (e) => e.preventDefault());
 $('rec-clear').addEventListener('click', () => {
   if (!confirm('清除已記錄的軌跡？尚未匯出的資料會消失。')) return;
   rec = { on: false, pts: [], dist: 0 }; setWake(navOn); saveRec(); renderRec(true);
@@ -1630,7 +1473,7 @@ $('dl-route').addEventListener('click', () => { if (route) download(routeBounds(
 $('dl-cancel').addEventListener('click', () => { dlAbort = true; });
 $('dl-clear').addEventListener('click', async () => {
   if (!confirm('刪除所有已下載的離線地圖？')) return;
-  await caches.delete(TILE_CACHE); await caches.delete(NET_CACHE); $('dl-status').textContent = '已刪除。'; showUsage();
+  await caches.delete(TILE_CACHE); $('dl-status').textContent = '已刪除。'; showUsage();
 });
 
 $('tint').value = tintPref;
@@ -1665,39 +1508,6 @@ map.on('load', () => {
   map.addSource('route', { type: 'geojson', data: EMPTY });
   map.addSource('rec', { type: 'geojson', data: EMPTY });
   const round = { 'line-join': 'round', 'line-cap': 'round' };
-  // Mountain trails drawn again over the base map, bold: on the map image they are thin and easy to take for contour
-  // lines. From OpenStreetMap, the same data the base map is drawn from, so the two lie on top of each other.
-  // Roads too, coloured by class (property c: 0 national freeway, 1 provincial, 2 county, 3 township, 4 street,
-  // 5 forest road, 6 trail, 7 low footway). net0 is a coarse copy of classes 0-2 for the overview; netA and netS are
-  // filled from the zoom-12 files under net/ for the part of the map in view.
-  map.addSource('net0', { type: 'geojson', data: EMPTY, tolerance: 0.5 });
-  map.addSource('netA', { type: 'geojson', data: EMPTY, tolerance: 0.4 });
-  map.addSource('netS', { type: 'geojson', data: EMPTY, tolerance: 0.4 });
-  const cls = ['get', 'c'];
-  const tw = (k) => ['interpolate', ['linear'], ['zoom'], 11, ['*', 1.5, k], 13, ['*', 3, k], 16, ['*', 4.5, k], 18, ['*', 6, k]];
-  const line = (id, source, filter, color, width, extra) => map.addLayer({
-    id, type: 'line', source, ...(filter ? { filter } : {}), ...extra,
-    layout: { ...round, visibility: netVis(id), ...(extra && extra.layout) }, paint: { 'line-color': color, 'line-width': width, ...(extra && extra.paint) },
-  });
-  const classColor = ['match', cls, 0, NET_COLORS[0], 1, NET_COLORS[1], 2, NET_COLORS[2], NET_COLORS[3]];
-  const classW = ['match', cls, 0, 1.5, 1, 1.25, 2, 1.05, 0.9];
-  const onTop = { layout: { 'line-sort-key': ['-', 9, cls] } }; // the higher class is drawn over the lower one
-  line('st-case', 'netS', null, ['match', cls, 4, '#5f6368', '#fff'], tw(['match', cls, 4, 1.15, 0.9]), { minzoom: 12.5, paint: { 'line-opacity': 0.9 } });
-  line('st', 'netS', null, ['match', cls, 4, '#fff', '#e53935'], tw(['match', cls, 4, 0.7, 0.45]), { minzoom: 12.5 });
-  // minor through roads come with the main files, so that forest roads stay joined to the network when zoomed out
-  line('un-case', 'netA', ['==', cls, 4], '#5f6368', tw(1.15), { minzoom: 11, paint: { 'line-opacity': 0.9 } });
-  line('un', 'netA', ['==', cls, 4], '#fff', tw(0.7), { minzoom: 11 });
-  line('net0-case', 'net0', null, '#fff', ['interpolate', ['linear'], ['zoom'], 7, ['*', 1.6, classW], 11, ['*', 3.4, classW]], { minzoom: 7, maxzoom: 11, ...onTop, paint: { 'line-opacity': 0.9 } });
-  line('net0', 'net0', null, classColor, ['interpolate', ['linear'], ['zoom'], 7, ['*', 0.8, classW], 11, ['*', 1.8, classW]], { minzoom: 7, maxzoom: 11, ...onTop });
-  line('net-case', 'netA', ['<=', cls, 3], '#fff', tw(['*', 1.8, classW]), { minzoom: 11, ...onTop, paint: { 'line-opacity': 0.9 } });
-  line('net', 'netA', ['<=', cls, 3], classColor, tw(classW), { minzoom: 11, ...onTop });
-  // forest roads kept narrow so the two legs of a hairpin bend do not merge; trails on top
-  line('roads-case', 'netA', ['==', cls, 5], '#fff', tw(1.6), { minzoom: 11, paint: { 'line-opacity': 0.9 } });
-  line('roads', 'netA', ['==', cls, 5], '#ef6c00', tw(0.85), { minzoom: 11 });
-  line('trails-case', 'netA', ['==', cls, 6], '#fff', tw(2.1), { minzoom: 11, paint: { 'line-opacity': 0.9 } });
-  line('trails', 'netA', ['==', cls, 6], '#e53935', tw(1.2), { minzoom: 11 });
-  if (trailsOn) { loadNet(); loadRoads(); }
-  map.on('moveend', updateNet);
   map.addLayer({ id: 'route-case', type: 'line', source: 'route', layout: round, paint: { 'line-color': '#fff', 'line-width': 7, 'line-opacity': 0.85 } });
   map.addLayer({ id: 'route', type: 'line', source: 'route', layout: round, paint: { 'line-color': '#b0007a', 'line-width': 4 } });
   map.addLayer({ id: 'rec-gap', type: 'line', source: 'rec', filter: ['==', ['get', 'g'], 1], paint: { 'line-color': '#111', 'line-width': 2.5, 'line-dasharray': [1.5, 2] } });
