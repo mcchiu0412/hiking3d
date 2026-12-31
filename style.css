@@ -230,3 +230,7 @@ body.real .maplibregl-ctrl-scale { display: none; } /* a scale bar means nothing
   #hover-box button { height: 34px; }
   #hover-track { height: max(70px, calc(100dvh - 170px)); }
 }
+
+.legend { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.legend span { white-space: nowrap; }
+.legend i { display: inline-block; width: 18px; height: 5px; border-radius: 3px; margin-right: 4px; vertical-align: middle; }

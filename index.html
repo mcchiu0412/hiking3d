@@ -22,7 +22,7 @@
 <link rel="apple-touch-icon" href="icons/yushan-180.png">
 <link rel="icon" href="icons/yushan-192.png">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=52">
+<link rel="stylesheet" href="style.css?v=53">
 </head>
 <body>
 <header id="stats">
@@ -169,7 +169,8 @@
     <label class="radio"><input type="radio" name="base" value="topo"> 全球・OpenTopoMap</label>
     <p class="hint" id="base-now"></p>
     <label class="radio"><input type="checkbox" id="opt-3d" checked> 3D 立體地形（關閉後為平面地圖）</label>
-    <label class="radio"><input type="checkbox" id="opt-trails" checked> 加粗顯示登山步道（紅線）與林道（橘線，附名稱）</label>
+    <label class="radio"><input type="checkbox" id="opt-trails" checked> 加粗顯示道路與步道，依等級上色</label>
+    <p class="hint legend"><span><i style="background:#1b5e20"></i>國道</span><span><i style="background:#1565c0"></i>省道</span><span><i style="background:#795548"></i>縣道</span><span><i style="background:#37474f"></i>鄉道</span><span><i style="background:#fff;outline:1px solid #5f6368"></i>一般道路</span><span><i style="background:#ef6c00"></i>林道、產業道路</span><span><i style="background:#e53935"></i>步道</span></p>
     <label class="field">地表顏色（疊在魯地圖上）
       <select id="tint">
         <option value="off">無（原本的白底）</option>
@@ -177,6 +178,8 @@
         <option value="g2">綠</option>
         <option value="p1">衛星影像色（淡）</option>
         <option value="p2">衛星影像色</option>
+        <option value="h1">依海拔上色（淡）</option>
+        <option value="h2">依海拔上色</option>
       </select>
     </label>
     <label class="field">地形陰影（立體感）
@@ -201,7 +204,7 @@
 
 <script src="vendor/maplibre-gl.js"></script>
 <script src="vendor/qrcode.js"></script>
-<script src="app.js?v=52"></script>
-<script src="team.js?v=52"></script>
+<script src="app.js?v=53"></script>
+<script src="team.js?v=53"></script>
 </body>
 </html>

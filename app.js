@@ -1,11 +1,12 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v52'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v53'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
 const TILE_CACHE = 'tiles-v1'; // must match TILES in sw.js
+const NET_CACHE = 'net-v1'; // must match NET in sw.js
 const OFF_ROUTE_M = 50;
 const TW = { w: 119.3, e: 122.1, s: 21.8, n: 25.4 };
 
@@ -100,16 +101,30 @@ for (const [id, b] of Object.entries(BASES)) {
   style.layers.push({ id, type: 'raster', source: id, layout: { visibility: 'none' } });
 }
 // Ground colour over the base map (under the relief shading): a plain green wash, or the aerial photo shown faintly.
-const TINT = { off: null, g1: ['green', 0.3], g2: ['green', 0.5], p1: ['photo', 0.4], p2: ['photo', 0.65] };
-let tintPref = store.get('tint', 'p1');
-if (!(tintPref in TINT)) tintPref = 'p1';
+const TINT = { off: null, g1: ['green', 0.3], g2: ['green', 0.5], p1: ['photo', 0.4], p2: ['photo', 0.65], h1: ['relief', 0.4], h2: ['relief', 0.6] };
+let tintPref = store.get('tint', 'h2');
+if (!(tintPref in TINT)) tintPref = 'h2';
+// v53: the faint aerial photo, the default until then, looked grey in the mountains; move its users to colour by height once
+if (store.get('tintV', 1) < 2) { if (tintPref === 'p1') { tintPref = 'h2'; store.set('tint', tintPref); } store.set('tintV', 2); }
 style.layers.push({ id: 'tint-green', type: 'background', layout: { visibility: 'none' }, paint: { 'background-color': '#6cc04a', 'background-opacity': 0.3 } });
 // its own source, limited to level 15: enough for a colour wash, and the same levels the offline download saves
 const TINT_MAXZ = 15;
 style.sources.phototint = { type: 'raster', tiles: [BASES.photo.url], tileSize: 256, maxzoom: TINT_MAXZ, attribution: BASES.photo.attr };
 style.layers.push({ id: 'tint-photo', type: 'raster', source: 'phototint', layout: { visibility: 'none' }, paint: { 'raster-opacity': 0.4, 'raster-saturation': 0.5, 'raster-fade-duration': 0 } });
+// Colour by height (green lowlands, yellow, brown, grey summits), from its own copy of the elevation tiles.
+style.sources.dem3 = { type: 'raster-dem', tiles: [DEM_URL], tileSize: 256, maxzoom: DEM_MAXZ, encoding: 'terrarium' };
+style.layers.push({
+  id: 'tint-relief', type: 'color-relief', source: 'dem3', layout: { visibility: 'none' },
+  paint: {
+    'color-relief-opacity': 0.6,
+    'color-relief-color': ['interpolate', ['linear'], ['elevation'], 0, '#8fd07f', 500, '#a2d47c', 1200, '#c6dc86', 2000, '#e6de92', 2800, '#ecc584', 3400, '#d6a274', 3800, '#cdbdb4', 3952, '#f4f4f4'],
+  },
+});
 function applyTint() {
   const t = TINT[tintPref];
+  const relief = t && t[0] === 'relief' && activeBase !== 'photo';
+  map.setLayoutProperty('tint-relief', 'visibility', relief ? 'visible' : 'none');
+  if (relief) map.setPaintProperty('tint-relief', 'color-relief-opacity', t[1]);
   const photo = t && t[0] === 'photo' && activeBase !== 'photo'; // pointless on top of the photo itself
   map.setLayoutProperty('tint-green', 'visibility', t && t[0] === 'green' && activeBase !== 'photo' ? 'visible' : 'none');
   map.setLayoutProperty('tint-photo', 'visibility', photo ? 'visible' : 'none');
@@ -637,7 +652,7 @@ function realTileZoom(centerZoom, dist2d, distZ, distCenter) {
   return centerZoom - 1 + Math.log2(distCenter / Math.max(Math.hypot(dist2d, distZ), distCenter / 8));
 }
 function setTileZoomFn(fn) {
-  for (const id of Object.keys(BASES).concat(['phototint', 'dem', 'dem2', 'trails', 'roads', 'route', 'rec'])) {
+  for (const id of Object.keys(BASES).concat(['phototint', 'dem', 'dem2', 'dem3', 'net0', 'netA', 'netS', 'route', 'rec'])) {
     const s = map.getSource(id);
     if (s) s.calculateTileZoom = fn;
   }
@@ -1209,20 +1224,25 @@ async function download(b) {
   const base = BASES[activeBase];
   const zmax = Math.min(+$('dl-zoom').value, base.maxzoom);
   const withPhoto = !!TINT[tintPref] && TINT[tintPref][0] === 'photo' && activeBase !== 'photo'; // the ground colour layer
-  const urls = listTiles(b, base.url, 7, zmax).concat(listTiles(b, DEM_URL, 6, DEM_MAXZ), withPhoto ? listTiles(b, BASES.photo.url, 7, Math.min(zmax, TINT_MAXZ)) : []);
+  const roadFiles = []; // the road and trail files of the area; streets only when the map itself is saved that deep
+  if (net.idx) for (const kind of zmax >= 13 ? ['t', 's'] : ['t']) {
+    for (const k of listTiles(b, '{x}_{y}', NET_Z, NET_Z)) if (net.idx[kind].has(k)) roadFiles.push(netUrl(kind, k));
+  }
+  const urls = listTiles(b, base.url, 7, zmax).concat(listTiles(b, DEM_URL, 6, DEM_MAXZ), withPhoto ? listTiles(b, BASES.photo.url, 7, Math.min(zmax, TINT_MAXZ)) : [], roadFiles);
   const status = $('dl-status');
   if (urls.length > 8000) { status.textContent = `範圍太大（${urls.length} 張圖磚）。請放大地圖縮小範圍，或降低「最細層級」。`; return; }
   if (!('caches' in window)) { status.textContent = '這個瀏覽器不支援離線儲存（需以 HTTPS 開啟）。'; return; }
-  if (!confirm(`將下載 ${urls.length} 張圖磚（${base.name}＋地形${withPhoto ? '＋衛星影像色' : ''}），約 ${Math.max(1, Math.round(urls.length * 0.04))} MB。要開始嗎？`)) return;
+  if (!confirm(`將下載 ${urls.length} 張圖磚（${base.name}＋地形${withPhoto ? '＋衛星影像色' : ''}${roadFiles.length ? '＋道路步道' : ''}），約 ${Math.max(1, Math.round(urls.length * 0.04))} MB。要開始嗎？`)) return;
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   dlBusy = true; dlAbort = false;
   const prog = $('dl-prog');
   prog.hidden = false; prog.max = urls.length; prog.value = 0; $('dl-cancel').hidden = false;
-  const cache = await caches.open(TILE_CACHE);
+  const tileCache = await caches.open(TILE_CACHE), netCache = await caches.open(NET_CACHE);
   let done = 0, failed = 0, next = 0;
   const worker = async () => {
     while (next < urls.length && !dlAbort) {
       const u = urls[next++];
+      const cache = u.startsWith(location.origin) ? netCache : tileCache;
       try {
         if (!(await cache.match(u, { ignoreVary: true }))) {
           const r = await fetch(u, { mode: 'cors' });
@@ -1381,18 +1401,19 @@ let trailsOn = store.get('trails', true);
 $('opt-trails').checked = trailsOn;
 $('opt-trails').addEventListener('change', () => {
   trailsOn = $('opt-trails').checked; store.set('trails', trailsOn);
-  for (const id of ['roads-case', 'roads', 'trails-case', 'trails']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', trailsOn ? 'visible' : 'none');
+  for (const id of NET_LAYERS) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', trailsOn ? 'visible' : 'none');
+  updateNet();
 });
-/* Forest roads: {n: [names], l: [[name index or -1, lon0, lat0, dlon, dlat, ...]]}. The names are written on the
+/* Named forest roads: {n: [names], l: [[name index, lon0, lat0, dlon, dlat, ...]]}. The lines themselves come from the
+   net/ files; this list is for the names, which are written on the
    overlay canvas, one per road in view, at the point of the road nearest the middle of the screen. */
 const roads = { named: [], sel: [], key: '', at: 0 };
 function loadRoads() {
   fetch('roads.json').then((r) => r.json()).then((d) => {
-    const features = [], named = [];
+    const named = [];
     for (const a of d.l) {
       const c = [[a[1] / 1e5, a[2] / 1e5]];
       for (let i = 3, x = a[1], y = a[2]; i < a.length; i += 2) { x += a[i]; y += a[i + 1]; c.push([x / 1e5, y / 1e5]); }
-      features.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: c } });
       if (a[0] < 0) continue;
       // points a name may sit on: the corners, and points between them where the corners are far apart
       const pts = [], b = [180, 90, -180, -90];
@@ -1407,7 +1428,6 @@ function loadRoads() {
       named.push({ name: d.n[a[0]], c: pts, b });
     }
     roads.named = named; roads.key = '';
-    map.getSource('roads').setData({ type: 'FeatureCollection', features });
   }).catch(() => { setTimeout(loadRoads, 30000); });
 }
 function pickRoadNames(W, H) {
@@ -1448,17 +1468,66 @@ function drawRoadNames(ctx, m, W, H) {
     ctx.fillStyle = '#8a3c00'; ctx.fillText(r.name, s[0], s[1]);
   }
 }
-function loadTrails() { // [[lon0, lat0, dlon, dlat, ...], ...] in 1e-5 degrees
-  fetch('trails.json').then((r) => r.json()).then((lines) => {
-    const features = lines.map((a) => {
-      const c = [[a[0] / 1e5, a[1] / 1e5]];
-      for (let i = 2, x = a[0], y = a[1]; i < a.length; i += 2) { x += a[i]; y += a[i + 1]; c.push([x / 1e5, y / 1e5]); }
-      return { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: c } };
-    });
-    map.getSource('trails').setData({ type: 'FeatureCollection', features });
-  }).catch(() => { setTimeout(loadTrails, 30000); });
+/* Roads and trails drawn over the base map. Lines are [class, id, lon0, lat0, dlon, dlat, ...] in 1e-5 degrees (net.json
+   has no id). Files net/t/X_Y.json (classified and minor through roads, forest roads, trails) and net/s/X_Y.json (other streets) are zoom-12
+   tiles; the ones around the middle of the view are loaded as the map moves, and a line lying in several tiles is drawn once. */
+const NET_COLORS = ['#1b5e20', '#1565c0', '#795548', '#37474f'];
+const NET_LAYERS = ['st-case', 'st', 'un-case', 'un', 'net0-case', 'net0', 'net-case', 'net', 'roads-case', 'roads', 'trails-case', 'trails'];
+const NET_Z = 12, NET_MIN = { t: 10.8, s: 12.3 }, NET_MAX = { t: 24, s: 12 };
+const net = { idx: null, tiles: new Map(), key: { t: '', s: '' }, timer: 0 };
+const netUrl = (kind, k) => new URL(`net/${kind}/${k}.json`, location.href).href;
+function netLine(a, from) {
+  const c = [[a[from] / 1e5, a[from + 1] / 1e5]];
+  for (let i = from + 2, x = a[from], y = a[from + 1]; i < a.length; i += 2) { x += a[i]; y += a[i + 1]; c.push([x / 1e5, y / 1e5]); }
+  return { type: 'Feature', properties: { c: a[0] }, geometry: { type: 'LineString', coordinates: c } };
 }
-$('opt-3d').addEventListener('change', () => { setRealView(false); set3d($('opt-3d').checked); });
+function loadNet() {
+  fetch('net.json').then((r) => r.json()).then((d) => {
+    map.getSource('net0').setData({ type: 'FeatureCollection', features: d.l.map((a) => netLine(a, 1)) });
+  }).catch(() => {});
+  fetch('net/idx.json').then((r) => r.json()).then((d) => { net.idx = { t: new Set(d.t), s: new Set(d.s) }; updateNet(); })
+    .catch(() => { setTimeout(loadNet, 30000); });
+}
+function netWanted(kind) {
+  if (!trailsOn || !net.idx || map.getZoom() < NET_MIN[kind]) return [];
+  const b = map.getBounds(), c = map.getCenter();
+  const cx = lon2x(c.lng, NET_Z), cy = lat2y(c.lat, NET_Z), R = 6; // a tilted view reaches far: keep to the tiles around the middle
+  const x0 = Math.max(cx - R, lon2x(b.getWest(), NET_Z)), x1 = Math.min(cx + R, lon2x(b.getEast(), NET_Z));
+  const y0 = Math.max(cy - R, lat2y(b.getNorth(), NET_Z)), y1 = Math.min(cy + R, lat2y(b.getSouth(), NET_Z));
+  const out = [];
+  for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) if (net.idx[kind].has(x + '_' + y)) out.push([Math.hypot(x - cx, y - cy), x + '_' + y]);
+  return out.sort((p, q) => p[0] - q[0]).slice(0, NET_MAX[kind]).map((p) => p[1]);
+}
+function updateNet() {
+  clearTimeout(net.timer);
+  net.timer = setTimeout(() => {
+    if (!map.getSource('netA')) return;
+    const keep = new Set();
+    for (const kind of ['t', 's']) {
+      const want = netWanted(kind), ready = [];
+      for (const k of want) {
+        const id = kind + '/' + k; keep.add(id);
+        let e = net.tiles.get(id);
+        if (e && e.err && Date.now() - e.err > 30000) e = null; // a failed file is asked for again after half a minute
+        if (!e) {
+          e = { f: null, err: 0 }; net.tiles.set(id, e);
+          const cell = e;
+          fetch(netUrl(kind, k)).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
+            .then((lines) => { cell.f = lines.map((a) => [a[1], netLine(a, 2)]); updateNet(); })
+            .catch(() => { cell.err = Date.now(); });
+        }
+        if (e.f) ready.push(k);
+      }
+      const key = ready.join();
+      if (key === net.key[kind]) continue;
+      net.key[kind] = key;
+      const seen = new Set(), features = [];
+      for (const k of ready) for (const [id, f] of net.tiles.get(kind + '/' + k).f) if (!seen.has(id)) { seen.add(id); features.push(f); }
+      map.getSource(kind === 't' ? 'netA' : 'netS').setData({ type: 'FeatureCollection', features });
+    }
+    if (net.tiles.size > 90) for (const id of [...net.tiles.keys()]) { if (net.tiles.size <= 60) break; if (!keep.has(id)) net.tiles.delete(id); }
+  }, 150);
+}$('opt-3d').addEventListener('change', () => { setRealView(false); set3d($('opt-3d').checked); });
 $('gpx-file').addEventListener('change', async (ev) => {
   const files = Array.from(ev.target.files);
   ev.target.value = '';
@@ -1532,7 +1601,7 @@ $('dl-route').addEventListener('click', () => { if (route) download(routeBounds(
 $('dl-cancel').addEventListener('click', () => { dlAbort = true; });
 $('dl-clear').addEventListener('click', async () => {
   if (!confirm('刪除所有已下載的離線地圖？')) return;
-  await caches.delete(TILE_CACHE); $('dl-status').textContent = '已刪除。'; showUsage();
+  await caches.delete(TILE_CACHE); await caches.delete(NET_CACHE); $('dl-status').textContent = '已刪除。'; showUsage();
 });
 
 $('tint').value = tintPref;
@@ -1567,16 +1636,38 @@ map.on('load', () => {
   const round = { 'line-join': 'round', 'line-cap': 'round' };
   // Mountain trails drawn again over the base map, bold: on the map image they are thin and easy to take for contour
   // lines. From OpenStreetMap, the same data the base map is drawn from, so the two lie on top of each other.
-  map.addSource('trails', { type: 'geojson', data: EMPTY, tolerance: 0.5 });
-  const tw = (k) => ['interpolate', ['linear'], ['zoom'], 11, 1.5 * k, 13, 3 * k, 16, 4.5 * k, 18, 6 * k];
+  // Roads too, coloured by class (property c: 0 national freeway, 1 provincial, 2 county, 3 township, 4 street,
+  // 5 forest road, 6 trail, 7 low footway). net0 is a coarse copy of classes 0-2 for the overview; netA and netS are
+  // filled from the zoom-12 files under net/ for the part of the map in view.
+  map.addSource('net0', { type: 'geojson', data: EMPTY, tolerance: 0.5 });
+  map.addSource('netA', { type: 'geojson', data: EMPTY, tolerance: 0.4 });
+  map.addSource('netS', { type: 'geojson', data: EMPTY, tolerance: 0.4 });
+  const cls = ['get', 'c'];
+  const tw = (k) => ['interpolate', ['linear'], ['zoom'], 11, ['*', 1.5, k], 13, ['*', 3, k], 16, ['*', 4.5, k], 18, ['*', 6, k]];
   const tv = trailsOn ? 'visible' : 'none';
-  map.addLayer({ id: 'trails-case', type: 'line', source: 'trails', minzoom: 11, layout: { ...round, visibility: tv }, paint: { 'line-color': '#fff', 'line-width': tw(1.8), 'line-opacity': 0.9 } });
-  map.addLayer({ id: 'trails', type: 'line', source: 'trails', minzoom: 11, layout: { ...round, visibility: tv }, paint: { 'line-color': '#e53935', 'line-width': tw(1) } });
-  // forest roads the same way in another colour; kept narrow so the two legs of a hairpin bend do not merge
-  map.addSource('roads', { type: 'geojson', data: EMPTY, tolerance: 0.5 });
-  map.addLayer({ id: 'roads-case', type: 'line', source: 'roads', minzoom: 11, layout: { ...round, visibility: tv }, paint: { 'line-color': '#fff', 'line-width': tw(1.6), 'line-opacity': 0.9 } }, 'trails-case');
-  map.addLayer({ id: 'roads', type: 'line', source: 'roads', minzoom: 11, layout: { ...round, visibility: tv }, paint: { 'line-color': '#ef6c00', 'line-width': tw(0.85) } }, 'trails-case');
-  loadTrails(); loadRoads();
+  const line = (id, source, filter, color, width, extra) => map.addLayer({
+    id, type: 'line', source, ...(filter ? { filter } : {}), ...extra,
+    layout: { ...round, visibility: tv, ...(extra && extra.layout) }, paint: { 'line-color': color, 'line-width': width, ...(extra && extra.paint) },
+  });
+  const classColor = ['match', cls, 0, NET_COLORS[0], 1, NET_COLORS[1], 2, NET_COLORS[2], NET_COLORS[3]];
+  const classW = ['match', cls, 0, 1.5, 1, 1.25, 2, 1.05, 0.9];
+  const onTop = { layout: { 'line-sort-key': ['-', 9, cls] } }; // the higher class is drawn over the lower one
+  line('st-case', 'netS', null, ['match', cls, 4, '#5f6368', '#fff'], tw(['match', cls, 4, 1.15, 0.9]), { minzoom: 12.5, paint: { 'line-opacity': 0.9 } });
+  line('st', 'netS', null, ['match', cls, 4, '#fff', '#e53935'], tw(['match', cls, 4, 0.7, 0.45]), { minzoom: 12.5 });
+  // minor through roads come with the main files, so that forest roads stay joined to the network when zoomed out
+  line('un-case', 'netA', ['==', cls, 4], '#5f6368', tw(1.15), { minzoom: 11, paint: { 'line-opacity': 0.9 } });
+  line('un', 'netA', ['==', cls, 4], '#fff', tw(0.7), { minzoom: 11 });
+  line('net0-case', 'net0', null, '#fff', ['interpolate', ['linear'], ['zoom'], 7, ['*', 1.6, classW], 11, ['*', 3.4, classW]], { minzoom: 7, maxzoom: 11, ...onTop, paint: { 'line-opacity': 0.9 } });
+  line('net0', 'net0', null, classColor, ['interpolate', ['linear'], ['zoom'], 7, ['*', 0.8, classW], 11, ['*', 1.8, classW]], { minzoom: 7, maxzoom: 11, ...onTop });
+  line('net-case', 'netA', ['<=', cls, 3], '#fff', tw(['*', 1.8, classW]), { minzoom: 11, ...onTop, paint: { 'line-opacity': 0.9 } });
+  line('net', 'netA', ['<=', cls, 3], classColor, tw(classW), { minzoom: 11, ...onTop });
+  // forest roads kept narrow so the two legs of a hairpin bend do not merge; trails on top
+  line('roads-case', 'netA', ['==', cls, 5], '#fff', tw(1.6), { minzoom: 11, paint: { 'line-opacity': 0.9 } });
+  line('roads', 'netA', ['==', cls, 5], '#ef6c00', tw(0.85), { minzoom: 11 });
+  line('trails-case', 'netA', ['==', cls, 6], '#fff', tw(1.8), { minzoom: 11, paint: { 'line-opacity': 0.9 } });
+  line('trails', 'netA', ['==', cls, 6], '#e53935', tw(1), { minzoom: 11 });
+  loadNet(); loadRoads();
+  map.on('moveend', updateNet);
   map.addLayer({ id: 'route-case', type: 'line', source: 'route', layout: round, paint: { 'line-color': '#fff', 'line-width': 7, 'line-opacity': 0.85 } });
   map.addLayer({ id: 'route', type: 'line', source: 'route', layout: round, paint: { 'line-color': '#b0007a', 'line-width': 4 } });
   map.addLayer({ id: 'rec-gap', type: 'line', source: 'rec', filter: ['==', ['get', 'g'], 1], paint: { 'line-color': '#111', 'line-width': 2.5, 'line-dasharray': [1.5, 2] } });
