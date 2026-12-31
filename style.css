@@ -92,6 +92,7 @@ progress { width: 100%; height: 10px; accent-color: #1f6f54; }
 #route-list .pick span { font-size: 12.5px; color: #5b6b63; }
 #route-list .item.on .pick { border-color: #1f6f54; background: #e6f2ec; box-shadow: inset 4px 0 0 #1f6f54; }
 #route-list .del { border: 1px solid #e3b1b1; border-radius: 10px; background: #fff; color: #c62828; font: inherit; padding: 0 12px; }
+#route-list .exp { border: 1px solid #b9cfc5; border-radius: 10px; background: #fff; color: #1f6f54; font: inherit; padding: 0 12px; }
 #route-list .empty { color: #5b6b63; font-size: 13.5px; margin: 4px 0; }
 
 /* waypoint name tags pile up into an unreadable smear in real view (all near the horizon) and when zoomed far out */

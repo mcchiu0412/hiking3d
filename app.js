@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v51'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v52'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -863,7 +863,10 @@ function renderRouteList() {
       try { await lib.del(r.id); } catch (e) { /* ignore */ }
       renderRouteList();
     });
-    row.append(pick, del);
+    const exp = document.createElement('button');
+    exp.type = 'button'; exp.className = 'exp'; exp.textContent = '匯出';
+    exp.addEventListener('click', () => exportTrack(r.name, r.pts));
+    row.append(pick, exp, del);
     box.appendChild(row);
   }
 }
@@ -1137,20 +1140,40 @@ function renderRec(lineChanged) {  const n = rec.pts.length;
   }
 }
 function toGpx(name, pts) {
-  const seg = pts.map((p) => `<trkpt lat="${p[1]}" lon="${p[0]}">${p[2] != null ? `<ele>${p[2]}</ele>` : ''}<time>${new Date(p[3]).toISOString()}</time></trkpt>`).join('\n');
+  const seg = pts.map((p) => `<trkpt lat="${p[1]}" lon="${p[0]}">${p[2] != null ? `<ele>${p[2]}</ele>` : ''}${p[3] != null ? `<time>${new Date(p[3]).toISOString()}</time>` : ''}</trkpt>`).join('\n');
   return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Hiking3D" xmlns="http://www.topografix.com/GPX/1/1">\n<trk><name>${escXml(name)}</name><trkseg>\n${seg}\n</trkseg></trk>\n</gpx>\n`;
 }
-async function exportRec() {
+function exportRec() {
   if (rec.pts.length < 2) return;
   const d = new Date(rec.pts[0][3]);
   const name = `track-${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
-  const file = new File([toGpx(name, rec.pts)], name + '.gpx', { type: 'application/gpx+xml' });
+  return exportTrack(name, rec.pts);
+}
+// pts: [lon, lat, ele or null, time ms (absent for a library route)]
+async function exportTrack(name, pts) {
+  if (pts.length < 2) return;
+  const file = new File([toGpx(name, pts)], name.replace(/[\\/:*?"<>|]/g, '-') + '.gpx', { type: 'application/gpx+xml' });
   if (navigator.maxTouchPoints > 0 && navigator.canShare && navigator.canShare({ files: [file] })) {
     try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === 'AbortError') return; }
   }
   if (window.Capacitor && window.Capacitor.nativeCallback) {
     // The Android wrapper can neither share nor save a file from the page, so hand the text over on the clipboard.
-    const text = toGpx(name, rec.pts);
+    // A long track as GPX is megabytes, more than the clipboard takes: above 3000 points send a compact form
+    // (H3D1;start ms, 0 when the points carry no time;count; then per point the change in lon*1e6, lat*1e6, ele*10, time/100 ms).
+    const big = pts.length > 3000;
+    let text;
+    if (big) {
+      const t0 = pts[0][3] || 0; let px = 0, py = 0, pe = 0, pt = 0;
+      const out = [`H3D1;${t0};${pts.length};`];
+      pts.forEach((p, i) => {
+        const x = Math.round(p[0] * 1e6), y = Math.round(p[1] * 1e6), t = p[3] != null ? Math.round((p[3] - t0) / 100) : pt;
+        let e = '';
+        if (p[2] != null) { const q = Math.round(p[2] * 10); e = q - pe; pe = q; }
+        out.push(`${x - px},${y - py},${e},${t - pt};`); px = x; py = y; pt = t;
+        if (i % 8 === 7) out.push('\n');
+      });
+      text = out.join('');
+    } else text = toGpx(name, pts);
     let ok = false;
     try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {
       const ta = document.createElement('textarea');
@@ -1159,7 +1182,7 @@ async function exportRec() {
       try { ok = document.execCommand('copy'); } catch (e2) { /* stays false */ }
       ta.remove();
     }
-    toast(ok ? `已把 GPX 內容複製到剪貼簿（${rec.pts.length} 點）。到 Gmail、LINE 或記事本長按貼上，就能傳出去。` : '複製失敗，這支手機暫時無法匯出。', 8000);
+    toast(ok ? `已把${big ? '軌跡（點數很多，改用精簡格式）' : ' GPX 內容'}複製到剪貼簿（${pts.length} 點，${Math.round(text.length / 1024)} KB）。到 Gmail、LINE 或記事本長按貼上，就能傳出去。` : '複製失敗，這支手機暫時無法匯出。', 10000);
     return;
   }
   const a = document.createElement('a');
