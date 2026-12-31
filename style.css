@@ -157,12 +157,14 @@ body.real .maplibregl-ctrl-scale { display: none; } /* a scale bar means nothing
 #team-code, #team-code-show { letter-spacing: .18em; font-weight: 700; text-transform: uppercase; }
 .codeline { font-size: 15px; }
 #team-code-show { font-size: 26px; color: #1f6f54; margin-left: 8px; user-select: all; -webkit-user-select: all; }
-#team-net { font-size: 13px; }
+#team-net { font-size: 13px; margin-left: 12px; }
 #team-net.ok { color: #1f6f54; }
 #team-net.bad { color: #c62828; }
-#team-qr { text-align: center; margin: 10px 0; }
-#team-qr svg { width: min(72vw, 280px); height: auto; }
-#team-qr p { font-size: 13px; color: #5b6b63; margin: 2px 0 0; }
+.teamhead { margin: 0 0 2px; font-size: 18px; }
+#team-role { margin-left: 8px; font-size: 12.5px; color: #fff; background: #1f6f54; border-radius: 10px; padding: 2px 9px; vertical-align: middle; }
+.mline { display: flex; align-items: center; }
+.mline .mrow { flex: 1; min-width: 0; }
+.kick { flex: none; font: inherit; font-size: 13px; color: #c62828; background: none; border: 1px solid #e3b1b1; border-radius: 8px; padding: 5px 10px; margin-left: 8px; }
 .mrow {
   display: flex; align-items: center; gap: 10px; width: 100%; min-height: 50px; padding: 6px 4px; border: 0; border-bottom: 1px solid #eef2ef;
   background: none; font: inherit; text-align: left; color: #16241d;

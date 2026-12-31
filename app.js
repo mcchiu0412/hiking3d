@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v62'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v63'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -557,6 +557,7 @@ function onFix(pos) {
   }
   recordPoint();
   updateNav();
+  if (typeof teamOnFix === 'function') teamOnFix(); // with the screen off timers are slowed down; positions still arrive
 }
 
 function onOrientation(e) {
@@ -947,7 +948,7 @@ function setNav(on) {
   offCount = 0; lastAlarm = 0;
   if (route) { route.last = null; route.done = 0; }
   renderNav();
-  setWake(rec.on || navOn);
+  setWake();
   if (navOn) {
     startGps();
     if (!follow && !real.on) setFollow(1);
@@ -967,7 +968,7 @@ function clearRoute(forget) {
   if (forget) store.del('routeId');
   for (const id of ['route-fit', 'route-rev', 'route-clear', 'dl-route', 'nav-toggle']) $(id).disabled = true;
   renderNav();
-  if (forget) setWake(rec.on);
+  if (forget) setWake();
   renderRouteInfo();
 }
 function routeBounds(pad) {
@@ -1102,7 +1103,13 @@ function drawProfile() {
 let rec = store.get('rec', { on: false, pts: [], dist: 0 }); // pts: [lon,lat,ele,timeMs]
 let unsaved = 0, wakeLock = null;
 
-async function setWake(on) {
+// The screen is kept on while navigating: the map is being read. Inside the app recording and team sharing go on with
+// the screen off, so they do not hold it; in a browser (testing only) they stop with the screen and do.
+function wakeWanted() {
+  return navOn || (!NATIVE_GPS && (rec.on || (typeof team !== 'undefined' && team.on)));
+}
+async function setWake() {
+  const on = wakeWanted();
   try {
     if (on && !wakeLock && 'wakeLock' in navigator) {
       wakeLock = await navigator.wakeLock.request('screen');
@@ -1460,12 +1467,12 @@ async function askBatteryExempt() {
 $('rec-toggle').addEventListener('click', () => {
   rec.on = !rec.on;
   if (rec.on) { askBatteryExempt(); ensureCompass(); ensureAudio(); startGps(); if (!follow) setFollow(1); }
-  setWake(rec.on || navOn); saveRec(); renderRec(true);
+  setWake(); saveRec(); renderRec(true);
 });
 $('rec-export').addEventListener('click', exportRec);
 $('rec-clear').addEventListener('click', () => {
   if (!confirm('清除已記錄的軌跡？尚未匯出的資料會消失。')) return;
-  rec = { on: false, pts: [], dist: 0 }; setWake(navOn); saveRec(); renderRec(true);
+  rec = { on: false, pts: [], dist: 0 }; setWake(); saveRec(); renderRec(true);
 });
 
 $('dl-view').addEventListener('click', () => { const b = map.getBounds(); download({ w: b.getWest(), e: b.getEast(), s: b.getSouth(), n: b.getNorth() }); });
@@ -1492,7 +1499,7 @@ document.querySelectorAll('input[name=base]').forEach((r) => {
 });
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') { if (rec.on || navOn) setWake(true); } else if (rec.pts.length) saveRec();
+  if (document.visibilityState === 'visible') setWake(); else if (rec.pts.length) saveRec();
 });
 window.addEventListener('pagehide', () => { if (rec.pts.length) saveRec(); });
 
@@ -1530,11 +1537,11 @@ map.on('load', () => {
     } else await loadLibrary();
     const r = library.find((x) => x.id === store.get('routeId', null));
     if (r) setRoute(r);
-    if (r && navOn) { startGps(); setFollow(1); setWake(true); } // navigation was running when the page was closed
+    if (r && navOn) { startGps(); setFollow(1); setWake(); } // navigation was running when the page was closed
     else if (navOn) { navOn = false; store.set('navOn', false); }
   })();
   renderRec(true);
-  if (rec.on) { startGps(); setFollow(1); setWake(true); }
+  if (rec.on) { startGps(); setFollow(1); setWake(); }
   else { startGps(); setFollow(1); } // ask for the position straight away: the app opens in real view from where you stand
   window._ready = true;
 });

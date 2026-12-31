@@ -1,9 +1,9 @@
 // Service worker: app shell + map tiles, so the app works without signal.
-const SHELL = 'shell-v38';
+const SHELL = 'shell-v39';
 const TILES = 'tiles-v1'; // must match TILE_CACHE in app.js
 const SHELL_FILES = [
   './', 'index.html', 'style.css', 'app.js', 'team.js', 'manifest.webmanifest', 'peaks.json', 'huts.json',
-  'vendor/maplibre-gl.js', 'vendor/maplibre-gl.css', 'vendor/qrcode.js',
+  'vendor/maplibre-gl.js', 'vendor/maplibre-gl.css',
   'icons/yushan-180.png', 'icons/yushan-192.png', 'icons/yushan-512.png',
 ];
 const TILE_HOSTS = ['tile.happyman.idv.tw', 'wmts.nlsc.gov.tw', 'a.tile.opentopomap.org', 's3.amazonaws.com'];

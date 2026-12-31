@@ -5,7 +5,13 @@
    others. Everything is encrypted with a key derived from the team code before it leaves the phone, and the
    channel name is derived from the code as well, so the relay sees neither who nor where.
    To move to another backend later, replace mqttConn() and TEAM_RELAYS; the rest only needs
-   publish(topic, bytes, retain) and a callback with (topic, bytes). */
+   publish(topic, bytes, retain) and a callback with (topic, bytes).
+
+   A team has one leader, the phone that created it, and members who joined with its code. The leader keeps a note on
+   the relay (channel .../<leader id>/g): team name, when it was created, when the leader last opened the app, who was
+   removed, whether the team was ended. Members follow that note: no note under a code means no such team; a note not
+   renewed for two weeks, or marked ended, and everybody leaves. There being no server, none of this is enforced
+   against somebody who knows the code and means harm: it is housekeeping among people who trust each other. */
 'use strict';
 
 const TEAM_RELAYS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt']; // both at once, for redundancy
@@ -14,6 +20,8 @@ const TEAM_COLORS = ['#1565c0', '#6a1b9a', '#00838f', '#2e7d32', '#ad1457', '#45
 const TEAM_STALE = 5 * 60000;        // grey after this long without a report
 const TEAM_SILENT = 10 * 60000;      // "has not reported" reminder
 const TEAM_FORGET = 12 * 3600000;    // leftovers of an old outing are ignored
+const TEAM_EXPIRE = 14 * 86400000;   // a team whose leader has not opened the app for this long is over
+const TEAM_INFO_EVERY = 3600000, TEAM_FIND_MS = 9000;
 const TEAM_SEND_MIN = 10000, TEAM_SEND_MAX = 60000, TEAM_TRAIL_EVERY = 120000, TEAM_TRAIL_MAX = 200;
 
 const team = {
@@ -21,7 +29,12 @@ const team = {
   key: null, topic: '', conns: [], members: new Map(),
   lastSent: 0, lastPos: null, trail: [], trailSent: 0, trailDirty: false,
   far: store.get('teamFar', 500), showTrails: store.get('teamTrails', true), timer: 0, offlineSince: 0,
+  role: 'mem', tname: '', created: 0, leaderId: '', leaderSeen: 0, infoT: 0, infoSent: 0, out: [], dup: new Set(),
+  fresh: false, onlineAt: 0,
 };
+function teamSave() {
+  store.set('team', { code: team.code, name: team.name, role: team.role, tname: team.tname, created: team.created, leaderId: team.leaderId, leaderSeen: team.leaderSeen, out: team.out });
+}
 if (!team.id) { team.id = randomCode(8); store.set('teamId', team.id); }
 
 function randomCode(n) {
@@ -59,7 +72,7 @@ async function teamOpen(bytes) {
 /* ---------- minimal MQTT 3.1.1 over WebSocket (QoS 0 only) ---------- */
 function mqttConn(url, clientId, filter, onMsg, onState) {
   const enc = new TextEncoder(), dec = new TextDecoder();
-  let ws = null, alive = false, stopped = false, ping = 0, again = 0, wait = 3000, buf = new Uint8Array(0);
+  let ws = null, alive = false, stopped = false, ping = 0, again = 0, wait = 3000, buf = new Uint8Array(0), lastOut = 0;
   const str = (s) => { const b = enc.encode(s), o = new Uint8Array(b.length + 2); o[0] = b.length >> 8; o[1] = b.length & 255; o.set(b, 2); return o; };
   const pkt = (type, parts) => {
     let len = 0;
@@ -73,7 +86,7 @@ function mqttConn(url, clientId, filter, onMsg, onState) {
     for (const p of parts) { out.set(p, o); o += p.length; }
     return out;
   };
-  const send = (b) => { try { ws.send(b); return true; } catch (e) { return false; } };
+  const send = (b) => { try { ws.send(b); lastOut = Date.now(); return true; } catch (e) { return false; } };
   function parse() {
     for (;;) {
       if (buf.length < 2) return;
@@ -104,7 +117,7 @@ function mqttConn(url, clientId, filter, onMsg, onState) {
     try { ws = new WebSocket(url, 'mqtt'); } catch (e) { again = setTimeout(open, wait); return; }
     ws.binaryType = 'arraybuffer';
     buf = new Uint8Array(0);
-    ws.onopen = () => send(pkt(0x10, [str('MQTT'), new Uint8Array([4, 2, 0, 60]), str(clientId)]));
+    ws.onopen = () => send(pkt(0x10, [str('MQTT'), new Uint8Array([4, 2, 0, 240]), str(clientId)]));
     ws.onmessage = (e) => {
       const add = new Uint8Array(e.data), nb = new Uint8Array(buf.length + add.length);
       nb.set(buf); nb.set(add, buf.length); buf = nb;
@@ -125,6 +138,7 @@ function mqttConn(url, clientId, filter, onMsg, onState) {
     get alive() { return alive; },
     publish(topic, payload, retain) { return alive && send(pkt(0x30 | (retain ? 1 : 0), [str(topic), payload])); },
     close() { stopped = true; clearTimeout(again); clearInterval(ping); try { ws.close(); } catch (e) { /* already closed */ } },
+    ping() { if (alive && Date.now() - lastOut > 45000) send(new Uint8Array([0xc0, 0])); },
     retry() { if (!alive && !stopped) { clearTimeout(again); try { ws.close(); } catch (e) { /* fine */ } wait = 3000; again = setTimeout(open, 200); } },
   };
 }
@@ -136,30 +150,41 @@ function teamPublish(sub, bytes, retain) {
 }
 
 /* ---------- joining and leaving ---------- */
-async function teamJoin(code, name) {
+// o: { role: 'lead' | 'mem', tname, created, leaderId, leaderSeen, out, fresh }; fresh: a code just typed in, to be checked
+async function teamJoin(code, name, o) {
   code = cleanCode(code); name = String(name || '').trim().slice(0, 12);
-  if (!name) { toast('請先輸入暱稱，隊友才知道你是誰'); $('team-name').focus(); return false; }
+  if (!name) { toast('請先輸入暱稱'); $('team-name').focus(); return false; }
   if (!validCode(code)) { toast('隊伍代碼應為 6 碼（不含 0、1、O、I、L）'); return false; }
   if (!window.isSecureContext || !crypto.subtle) { toast('這支手機無法使用隊伍功能'); return false; }
-  if (team.on) await teamLeave(true);
+  if (team.on) await teamLeave(true, false);
   $('team-join').disabled = $('team-create').disabled = true;
   try {
     const k = await teamKeys(code);
     team.key = k.key; team.topic = k.topic;
   } catch (e) { toast('無法建立加密金鑰：' + e.message); return false; } finally { $('team-join').disabled = $('team-create').disabled = false; }
+  const now = Date.now();
   team.on = true; team.code = code; team.name = name;
+  team.role = o.role === 'lead' ? 'lead' : 'mem';
+  team.tname = String(o.tname || '').trim().slice(0, 16);
+  team.created = o.created || (team.role === 'lead' ? now : 0);
+  team.leaderId = team.role === 'lead' ? team.id : (o.leaderId || '');
+  team.leaderSeen = team.role === 'lead' ? now : (o.leaderSeen || now); // the leader opening the app is what keeps a team alive
+  team.out = Array.isArray(o.out) ? o.out.slice(0, 100) : [];
+  team.fresh = !!o.fresh && team.role === 'mem'; team.onlineAt = 0; team.infoT = 0; team.infoSent = 0; team.dup.clear();
   team.members.clear(); team.lastSent = 0; team.lastPos = null; team.trail = []; team.trailSent = 0; team.trailDirty = false; team.offlineSince = 0;
-  store.set('teamName', name); store.set('team', { code, name });
+  store.set('teamName', name); teamSave();
   team.conns = TEAM_RELAYS.map((url, i) => mqttConn(url, `hk3d-${team.id}-${i}-${randomCode(4)}`, team.topic + '/#', teamReceive, teamNetChanged));
   clearInterval(team.timer);
   team.timer = setInterval(teamTick, 5000);
-  startGps(); setWake(true);
+  startGps(); setWake();
   renderTeam();
   return true;
 }
-async function teamLeave(quiet) {
+// end: the leader ends the team for everybody
+async function teamLeave(quiet, end) {
   if (!team.on) return;
   try {
+    if (team.role === 'lead' && end) await teamSendInfo(true);
     teamPublish('p', await teamSeal({ id: team.id, bye: 1, t: Date.now() }), false);
     teamPublish('p', new Uint8Array(0), true); teamPublish('t', new Uint8Array(0), true); // remove what the relay keeps
   } catch (e) { /* offline: the others will see us go grey */ }
@@ -170,14 +195,34 @@ async function teamLeave(quiet) {
   team.members.clear();
   team.on = false; team.conns = []; team.key = null;
   store.del('team');
-  setWake(false);
+  setWake();
   renderTeam(); renderTeamTrails();
-  if (!quiet) toast('已離開隊伍，不再分享你的位置。');
+  if (!quiet) toast(end ? '隊伍已解散。' : '已離開隊伍，不再分享你的位置。');
 }
 function teamNetChanged() {
   if (!team.on) return;
-  if (teamOnline()) { team.offlineSince = 0; teamSend(true); } else if (!team.offlineSince) team.offlineSince = Date.now();
+  if (teamOnline()) {
+    team.offlineSince = 0; if (!team.onlineAt) team.onlineAt = Date.now();
+    teamSendInfo(false); teamSend(true);
+  } else if (!team.offlineSince) team.offlineSince = Date.now();
   renderTeam();
+}
+// The leader's note about the team, kept by the relay for whoever comes later.
+async function teamSendInfo(end) {
+  if (!team.on || team.role !== 'lead' || !teamOnline()) return;
+  const now = Date.now();
+  team.infoSent = now; team.leaderSeen = now; teamSave();
+  teamPublish('g', await teamSeal({ id: team.id, g: 1, tn: team.tname, c: team.created, t: now, out: team.out, end: end ? 1 : 0 }), true);
+}
+function teamDrop(m) {
+  if (m.marker) m.marker.remove();
+  team.members.delete(m.id);
+}
+function teamKick(m) {
+  if (team.role !== 'lead' || !confirm(`把「${m.name}」移出隊伍？`)) return;
+  if (!team.out.includes(m.id)) team.out.push(m.id);
+  teamDrop(m); teamSave(); teamSendInfo(false);
+  renderTeam(); renderTeamTrails();
 }
 
 /* ---------- sending ---------- */
@@ -205,6 +250,13 @@ async function teamSend(force) {
 }
 function teamTick() {
   if (!team.on) return;
+  const now = Date.now();
+  if (team.role === 'lead') { if (now - team.infoSent > TEAM_INFO_EVERY) teamSendInfo(false); }
+  else if (team.fresh && team.onlineAt && now - team.onlineAt > TEAM_FIND_MS) { // connected, and no leader's note under this code
+    teamLeave(true, false); toast('找不到這個隊伍。請確認代碼，或請隊長打開 App 後再試。', 8000); return;
+  } else if (now - team.leaderSeen > TEAM_EXPIRE) {
+    teamLeave(true, false); toast('隊長已超過兩星期沒有開啟 App，隊伍自動解散。', 8000); return;
+  }
   if (fix && fix.acc <= 50) { // my own trail, for the others
     const last = team.trail[team.trail.length - 1];
     if (!last || dist(last, fix.p) >= 15) { team.trail.push([+fix.p[0].toFixed(5), +fix.p[1].toFixed(5)]); team.trailDirty = true; }
@@ -214,6 +266,19 @@ function teamTick() {
   if (++teamTick.n % 4 === 0) renderTeam();
 }
 teamTick.n = 0;
+// Called for every position. With the screen off timers run late or not at all, positions keep coming: they drive
+// the sending, the keep-alive and the reconnecting then.
+let teamFixAt = 0, teamRetryAt = 0;
+function teamOnFix() {
+  if (!team.on) return;
+  const now = Date.now();
+  if (now - teamFixAt < 4000) return;
+  teamFixAt = now;
+  const again = !teamOnline() && now - (team.offlineSince || now) > 20000 && now - teamRetryAt > 30000;
+  if (again) teamRetryAt = now;
+  for (const c of team.conns) { if (c.alive) c.ping(); else if (again) c.retry(); }
+  teamTick();
+}
 
 /* ---------- receiving ---------- */
 async function teamReceive(topic, bytes) {
@@ -224,8 +289,26 @@ async function teamReceive(topic, bytes) {
   const id = parts[2], kind = parts[3];
   if (!msg || msg.id !== id || id === team.id || typeof msg.t !== 'number') return;
   const now = Date.now();
-  if (now - msg.t > TEAM_FORGET) return;
+  if (kind === 'g') {
+    if (team.role === 'lead' || !msg.g || typeof msg.c !== 'number') return;
+    if (team.leaderId && team.leaderId !== id && !(msg.c < team.created)) return; // two notes under one code: the older team is the real one
+    if (team.leaderId === id && msg.t <= team.infoT) return;
+    const wasFresh = team.fresh;
+    team.infoT = msg.t; team.leaderId = id; team.created = msg.c; team.fresh = false;
+    team.tname = String(msg.tn || '').trim().slice(0, 16);
+    team.out = Array.isArray(msg.out) ? msg.out.filter((x) => typeof x === 'string').slice(0, 100) : [];
+    if (msg.end) { await teamLeave(true, false); toast('隊長已解散隊伍。', 8000); return; }
+    if (now - msg.t > TEAM_EXPIRE) { await teamLeave(true, false); toast('隊長已超過兩星期沒有開啟 App，隊伍自動解散。', 8000); return; }
+    if (team.out.includes(team.id)) { await teamLeave(true, false); toast('你已被隊長移出隊伍。', 8000); return; }
+    team.leaderSeen = msg.t; teamSave();
+    if (wasFresh) toast(`已加入隊伍「${team.tname}」，開始分享位置。`, 5000);
+    for (const o of [...team.members.values()]) if (team.out.includes(o.id)) teamDrop(o);
+    renderTeam(); renderTeamTrails();
+    return;
+  }
+  if (now - msg.t > TEAM_FORGET || team.out.includes(id)) return;
   let m = team.members.get(id);
+  if (!m && kind === 't') return; // a trail alone does not make a member: wait for the position report
   if (msg.bye) {
     if (m && msg.t >= m.t) { if (m.marker) m.marker.remove(); team.members.delete(id); toast(`${m.name} 已離開隊伍`); renderTeam(); renderTeamTrails(); }
     return;
@@ -247,6 +330,11 @@ async function teamReceive(topic, bytes) {
   m.isNew = false;
   m.t = msg.t; m.silent = false;
   if (typeof msg.n === 'string' && msg.n.trim()) m.name = msg.n.trim().slice(0, 12);
+  // One person, one entry. A phone that lost its data (the app installed again) comes back under a new id while the
+  // relay still holds the last report of the old one: the same nickname counts as the same person, the newest wins.
+  if (team.dup.has(id + '|' + m.name)) { teamDrop(m); return; }
+  if (m.name === team.name) { team.dup.add(id + '|' + m.name); teamDrop(m); renderTeam(); renderTeamTrails(); return; } // my own earlier self
+  for (const o of [...team.members.values()]) if (o !== m && o.name === m.name) { team.dup.add(o.id + '|' + o.name); teamDrop(o); }
   if (Array.isArray(msg.p) && isFinite(msg.p[0]) && isFinite(msg.p[1]) && Math.abs(msg.p[1]) <= 90 && Math.abs(msg.p[0]) <= 180) {
     const p = [+msg.p[0], +msg.p[1]];
     const last = m.live[m.live.length - 1];
@@ -273,7 +361,7 @@ function teamCheck() {
     // only meaningful while we ourselves are connected: otherwise everybody looks silent
     if (online && age > TEAM_SILENT && age < TEAM_FORGET && !m.silent) {
       m.silent = true; alarm();
-      toast(`${m.name} 已 ${Math.round(age / 60000)} 分鐘沒有回報位置（可能沒有訊號或關了螢幕）`, 8000);
+      toast(`${m.name} 已 ${Math.round(age / 60000)} 分鐘沒有回報位置（可能沒有訊號）`, 8000);
     }
     if (m.marker) renderMate(m);
   }
@@ -330,13 +418,20 @@ function renderTeam() {
   tab.classList.toggle('team-on', team.on);
   $('team-off').hidden = team.on; $('team-on').hidden = !team.on;
   if (!team.on) { if (!$('team-name').value) $('team-name').value = team.name; return; }
+  const lead = team.role === 'lead';
+  $('team-title').textContent = team.tname || '隊伍';
+  $('team-role').textContent = lead ? '隊長' : '隊員';
   $('team-code-show').textContent = team.code;
+  $('team-invite').hidden = !lead;
+  $('team-leave').textContent = lead ? '解散隊伍' : '離開隊伍';
   const net = $('team-net');
-  net.textContent = teamOnline() ? '已連線' : '未連線（沒有網路時無法收發位置，恢復後自動重連）';
+  net.textContent = teamOnline() ? '已連線' : '未連線，恢復網路後自動重連';
   net.className = teamOnline() ? 'ok' : 'bad';
   const list = $('team-list');
   list.textContent = '';
-  const row = (color, title, sub, onClick, stale) => {
+  const row = (color, title, sub, onClick, stale, m) => {
+    const line = document.createElement('div');
+    line.className = 'mline';
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'mrow' + (stale ? ' stale' : '');
     const dot = document.createElement('i'); dot.style.background = color;
@@ -345,59 +440,63 @@ function renderTeam() {
     const t2 = document.createElement('small'); t2.textContent = sub;
     tx.append(t1, t2); b.append(dot, tx);
     if (onClick) b.addEventListener('click', onClick);
-    list.append(b);
+    line.append(b);
+    if (m && lead) {
+      const k = document.createElement('button');
+      k.type = 'button'; k.className = 'kick'; k.textContent = '移出';
+      k.addEventListener('click', () => teamKick(m));
+      line.append(k);
+    }
+    list.append(line);
   };
-  row('#ff3d00', `${team.name}（我）`, fix ? '正在分享位置' : '尚未定位，隊友還看不到你', fix ? () => { openSheet(''); setRealView(false); setFollow(1); } : null, false);
+  row('#ff3d00', `${team.name}（我${lead ? '・隊長' : ''}）`, fix ? '正在分享位置' : '尚未定位', fix ? () => { openSheet(''); setRealView(false); setFollow(1); } : null, false, null);
   const now = Date.now();
   const ms = [...team.members.values()].sort((a, b) => (fix && a.p && b.p ? dist(fix.p, a.p) - dist(fix.p, b.p) : b.t - a.t));
   for (const m of ms) {
     const stale = now - m.t > TEAM_STALE;
-    row(stale ? '#8a8a8a' : m.color, m.name, teamLine(m).replace(m.name + '：', ''), m.p ? () => {
+    row(stale ? '#8a8a8a' : m.color, m.name + (m.id === team.leaderId ? '（隊長）' : ''), teamLine(m).replace(m.name + '：', ''), m.p ? () => {
       openSheet(''); setRealView(false); setFollow(0);
       map.flyTo({ center: m.p, zoom: Math.max(map.getZoom(), 15), duration: 1200 });
-    } : null, stale);
+    } : null, stale, m);
   }
-  if (!n) { const p = document.createElement('p'); p.className = 'hint'; p.textContent = '還沒有其他隊友。把邀請連結或代碼傳給山友。'; list.append(p); }
 }
 
-/* ---------- invitations ---------- */
-function teamLink() { return location.origin + location.pathname + '?g=' + team.code; }
-async function teamShare() {
-  const url = teamLink(), text = `一起登山，分享位置。點連結加入隊伍（代碼 ${team.code}）：`;
-  if (navigator.share) { try { await navigator.share({ title: '登山 3D 導航・隊伍邀請', text, url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
-  try { await navigator.clipboard.writeText(`${text}\n${url}`); toast('邀請連結已複製，貼到 LINE 傳給山友'); } catch (e) { prompt('複製這個連結傳給山友：', url); }
-}
-function teamShowQr() {
-  const box = $('team-qr');
-  box.hidden = !box.hidden;
-  if (box.hidden) return;
-  const q = qrcode(0, 'M');
-  q.addData(teamLink()); q.make();
-  box.innerHTML = q.createSvgTag({ cellSize: 6, margin: 12, scalable: true });
-  const cap = document.createElement('p');
-  cap.textContent = '請山友用手機相機掃描'; box.append(cap);
+/* ---------- invitations: the code, as text. A link would open a web page, and there is no web version. ---------- */
+async function teamInvite() {
+  const text = `登山導航隊伍「${team.tname}」邀請你加入。打開 App →「隊伍」→ 輸入代碼 ${team.code}`;
+  if (navigator.share) { try { await navigator.share({ text }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.cssText = 'position:fixed;left:0;top:0;opacity:0';
+    document.body.appendChild(ta); ta.select();
+    try { ok = document.execCommand('copy'); } catch (e2) { /* stays false */ }
+    ta.remove();
+  }
+  toast(ok ? '邀請文字已複製，貼到 LINE 傳給山友。' : `請把代碼 ${team.code} 告訴山友。`, 6000);
 }
 
 /* ---------- wiring ---------- */
 {
-  const baseSetWake = setWake; // keep the screen on while sharing, whatever recording and navigation ask for
-  setWake = (on) => baseSetWake(on || team.on); // eslint-disable-line no-func-assign
-
   $('team-name').value = team.name;
   $('team-far').value = String(team.far);
   $('team-trails').checked = team.showTrails;
   $('team-create').addEventListener('click', async () => {
     ensureAudio();
-    if (await teamJoin(randomCode(6), $('team-name').value)) toast('隊伍已建立。按「分享邀請連結」或「顯示 QR 碼」邀請山友。', 6000);
+    const tname = $('team-tname').value.trim();
+    if (!tname) { toast('請先輸入隊名'); $('team-tname').focus(); return; }
+    if (await teamJoin(randomCode(6), $('team-name').value, { role: 'lead', tname })) toast('隊伍已建立，你是隊長。按「邀請隊友」把代碼傳給山友。', 6000);
   });
   $('team-join').addEventListener('click', async () => {
     ensureAudio();
-    if (await teamJoin($('team-code').value, $('team-name').value)) toast('已加入隊伍，開始分享位置。', 4000);
+    if (await teamJoin($('team-code').value, $('team-name').value, { role: 'mem', fresh: true })) toast('正在加入隊伍…', 3000);
   });
   $('team-code').addEventListener('input', () => { $('team-code').value = cleanCode($('team-code').value).slice(0, 6); });
-  $('team-share').addEventListener('click', teamShare);
-  $('team-qr-btn').addEventListener('click', teamShowQr);
-  $('team-leave').addEventListener('click', () => { if (confirm('離開隊伍？隊友將不再看到你的位置。')) teamLeave(false); });
+  $('team-invite').addEventListener('click', teamInvite);
+  $('team-leave').addEventListener('click', () => {
+    const lead = team.role === 'lead';
+    if (confirm(lead ? '解散隊伍？所有隊員都會被移出。' : '離開隊伍？隊友將不再看到你的位置。')) teamLeave(false, lead);
+  });
   $('team-far').addEventListener('change', () => { team.far = +$('team-far').value; store.set('teamFar', team.far); for (const m of team.members.values()) m.far = false; teamCheck(); });
   $('team-trails').addEventListener('change', () => { team.showTrails = $('team-trails').checked; store.set('teamTrails', team.showTrails); renderTeamTrails(); });
   document.addEventListener('visibilitychange', () => {
@@ -411,19 +510,20 @@ function teamShowQr() {
       map.addLayer({ id: 'team-case', type: 'line', source: 'team', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#fff', 'line-width': 5, 'line-opacity': 0.7 } });
       map.addLayer({ id: 'team', type: 'line', source: 'team', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': 2.5, 'line-dasharray': [2, 1.5] } });
     }
-    const invited = cleanCode(new URLSearchParams(location.search).get('g'));
-    if (invited) history.replaceState(null, '', location.pathname + location.hash); // so a reload does not ask again
     const saved = store.get('team', null);
-    if (invited && validCode(invited) && !(saved && saved.code === invited)) {
-      if (team.name && !saved) { if (await teamJoin(invited, team.name)) toast(`已用暱稱「${team.name}」加入隊伍 ${invited}，開始分享位置。`, 6000); }
-      else {
-        openSheet('team');
-        $('team-code').value = invited;
-        if (saved) toast(`收到隊伍 ${invited} 的邀請。你目前在隊伍 ${saved.code}，要換隊請先離開目前的隊伍。`, 8000);
-        else { toast('收到隊伍邀請。輸入暱稱後按「加入隊伍」。', 6000); $('team-name').focus(); }
-      }
+    if (saved && validCode(saved.code) && saved.name) {
+      // A team saved before v63 has no role: its phones stay members and the team runs out two weeks later, there
+      // being no leader to renew it.
+      const role = saved.role === 'lead' ? 'lead' : 'mem', seen = saved.leaderSeen || Date.now();
+      if (Date.now() - seen > TEAM_EXPIRE) {
+        // the leader's own phone too: not opened for two weeks, the team is over
+        if (role === 'lead' && await teamJoin(saved.code, saved.name, { role, tname: saved.tname, created: saved.created, out: saved.out })) {
+          await new Promise((r) => setTimeout(r, 4000)); // time to connect, so the others are told
+          await teamLeave(true, true);
+        } else store.del('team');
+        toast(role === 'lead' ? '隊伍超過兩星期沒有使用，已自動解散。' : '隊長已超過兩星期沒有開啟 App，隊伍自動解散。', 8000);
+      } else await teamJoin(saved.code, saved.name, { role, tname: saved.tname, created: saved.created, leaderId: saved.leaderId, leaderSeen: seen, out: saved.out });
     }
-    if (saved && validCode(saved.code) && saved.name) await teamJoin(saved.code, saved.name);
     renderTeam();
     window._teamReady = true;
   };
