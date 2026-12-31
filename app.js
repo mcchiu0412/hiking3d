@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v56'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v57'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -98,7 +98,7 @@ const style = {
 };
 for (const [id, b] of Object.entries(BASES)) {
   style.sources[id] = { type: 'raster', tiles: [b.url], tileSize: 256, maxzoom: b.maxzoom, attribution: b.attr };
-  style.layers.push({ id, type: 'raster', source: id, layout: { visibility: 'none' }, paint: id === 'photo' ? {} : { 'raster-contrast': ({ std: 0, hi: 0.3, max: 0.5 })[store.get('contrast', 'hi')] || 0 } });
+  style.layers.push({ id, type: 'raster', source: id, layout: { visibility: 'none' }, paint: id === 'photo' ? {} : { 'raster-contrast': ({ hi: 0.35, max: 0.55 })[store.get('contrast', 'hi')] || 0, 'raster-saturation': ({ hi: 0.45, max: 0.8 })[store.get('contrast', 'hi')] || 0 } });
 }
 // Ground colour over the base map (under the relief shading): a plain green wash, or the aerial photo shown faintly.
 const TINT = { off: null, g1: ['green', 0.3], g2: ['green', 0.5], p1: ['photo', 0.4], p2: ['photo', 0.65], h1: ['relief', 0.4], h2: ['relief', 0.6] };
@@ -124,7 +124,7 @@ style.layers.push({
 // contrast the wash is made thinner and its colours deeper by the same measure: white paper ends up the same colour as
 // before, while lines keep more of their darkness. The base map image itself is given more contrast as well.
 const RELIEF_STOPS = [[0, '#8fd07f'], [500, '#a2d47c'], [1200, '#c6dc86'], [2000, '#e6de92'], [2800, '#ecc584'], [3400, '#d6a274'], [3800, '#cdbdb4'], [3952, '#f4f4f4']];
-const CONTRAST = { std: [0, 1], hi: [0.3, 0.6], max: [0.5, 0.5] }; // [contrast of the base image, share of the wash opacity kept]
+const CONTRAST = { std: [0, 1, 0], hi: [0.35, 0.6, 0.45], max: [0.55, 0.45, 0.8] }; // [contrast of the base image, share of the wash opacity kept, added colour strength of the base image: its roads are told apart by colour]
 let contrastPref = store.get('contrast', 'hi');
 if (!(contrastPref in CONTRAST)) contrastPref = 'hi';
 function reliefRamp(a0, a1) {
@@ -139,7 +139,7 @@ function reliefRamp(a0, a1) {
   return out;
 }
 function applyContrast() {
-  for (const id of Object.keys(BASES)) if (id !== 'photo' && map.getLayer(id)) map.setPaintProperty(id, 'raster-contrast', CONTRAST[contrastPref][0]);
+  for (const id of Object.keys(BASES)) if (id !== 'photo' && map.getLayer(id)) { map.setPaintProperty(id, 'raster-contrast', CONTRAST[contrastPref][0]); map.setPaintProperty(id, 'raster-saturation', CONTRAST[contrastPref][2]); }
   applyTint();
 }
 function applyTint() {
@@ -154,8 +154,9 @@ function applyTint() {
   const photo = t && t[0] === 'photo' && activeBase !== 'photo'; // pointless on top of the photo itself
   map.setLayoutProperty('tint-green', 'visibility', t && t[0] === 'green' && activeBase !== 'photo' ? 'visible' : 'none');
   map.setLayoutProperty('tint-photo', 'visibility', photo ? 'visible' : 'none');
-  if (t && t[0] === 'green') map.setPaintProperty('tint-green', 'background-opacity', t[1]);
-  if (photo) map.setPaintProperty('tint-photo', 'raster-opacity', t[1]);
+  // the plain washes are simply thinned for more contrast
+  if (t && t[0] === 'green') map.setPaintProperty('tint-green', 'background-opacity', t[1] * CONTRAST[contrastPref][1]);
+  if (photo) map.setPaintProperty('tint-photo', 'raster-opacity', t[1] * CONTRAST[contrastPref][1]);
 }
 // Relief shading on top of the base map: slopes facing away from the north-west light are darkened.
 // Its own copy of the elevation source: sharing one with the 3D terrain gives artefacts.
@@ -1426,8 +1427,8 @@ $('b-real').addEventListener('click', () => { ensureCompass(); ensureAudio(); st
 // What is drawn bold over the base map: off, trail (mountain trails only), main (trails and the numbered public roads),
 // forest (those and forest roads), all (every road by class).
 const NET_SHOW = { off: 0, trail: 1, main: 2, forest: 3, all: 4 };
-let netMode = store.get('netMode', store.get('trails', true) ? 'main' : 'off');
-if (!(netMode in NET_SHOW)) netMode = 'main';
+let netMode = store.get('netMode', store.get('trails', true) ? 'trail' : 'off');
+if (!(netMode in NET_SHOW)) netMode = 'trail';
 let trailsOn = netMode !== 'off';
 const netVis = (id) => (NET_SHOW[netMode] >= (id.startsWith('trails') ? 1 : id.startsWith('net') ? 2 : id.startsWith('roads') ? 3 : 4) ? 'visible' : 'none');
 $('opt-net').value = netMode;
