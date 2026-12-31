@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v55'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v56'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -1423,12 +1423,13 @@ $('b-real').addEventListener('click', () => { ensureCompass(); ensureAudio(); st
   };
   hold('hover-up', 1.15); hold('hover-down', 1 / 1.15);
 }
-// What is drawn bold over the base map: off, trail (mountain trails only), forest (trails and forest roads), all (every road by class).
-const NET_SHOW = { off: 0, trail: 1, forest: 2, all: 3 };
-let netMode = store.get('netMode', store.get('trails', true) ? 'trail' : 'off');
-if (!(netMode in NET_SHOW)) netMode = 'trail';
+// What is drawn bold over the base map: off, trail (mountain trails only), main (trails and the numbered public roads),
+// forest (those and forest roads), all (every road by class).
+const NET_SHOW = { off: 0, trail: 1, main: 2, forest: 3, all: 4 };
+let netMode = store.get('netMode', store.get('trails', true) ? 'main' : 'off');
+if (!(netMode in NET_SHOW)) netMode = 'main';
 let trailsOn = netMode !== 'off';
-const netVis = (id) => (NET_SHOW[netMode] >= (id.startsWith('trails') ? 1 : id.startsWith('roads') ? 2 : 3) ? 'visible' : 'none');
+const netVis = (id) => (NET_SHOW[netMode] >= (id.startsWith('trails') ? 1 : id.startsWith('net') ? 2 : id.startsWith('roads') ? 3 : 4) ? 'visible' : 'none');
 $('opt-net').value = netMode;
 $('opt-net').addEventListener('change', () => {
   netMode = $('opt-net').value; trailsOn = netMode !== 'off'; store.set('netMode', netMode);
