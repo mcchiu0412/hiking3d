@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v59'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v60'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -1615,7 +1615,6 @@ $('rec-toggle').addEventListener('click', () => {
   setWake(rec.on || navOn); saveRec(); renderRec(true);
 });
 $('rec-export').addEventListener('click', exportRec);
-$('rec-pocket').addEventListener('click', () => setPocket(true));
 const pocketDown = (e) => { e.preventDefault(); clearTimeout(pocketTimer); $('pocket').classList.add('hold'); pocketTimer = setTimeout(() => { $('pocket').classList.remove('hold'); setPocket(false); }, 2000); };
 const pocketUp = () => { clearTimeout(pocketTimer); $('pocket').classList.remove('hold'); };
 $('pocket').addEventListener('pointerdown', pocketDown);
