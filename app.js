@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v57'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v58'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -1427,8 +1427,11 @@ $('b-real').addEventListener('click', () => { ensureCompass(); ensureAudio(); st
 // What is drawn bold over the base map: off, trail (mountain trails only), main (trails and the numbered public roads),
 // forest (those and forest roads), all (every road by class).
 const NET_SHOW = { off: 0, trail: 1, main: 2, forest: 3, all: 4 };
-let netMode = store.get('netMode', store.get('trails', true) ? 'trail' : 'off');
-if (!(netMode in NET_SHOW)) netMode = 'trail';
+// v58: off by default, and everyone moved to off once. Redrawn lines never match the base map line for line (tagging differs
+// from trail to trail), so what the base map shows whole came out in pieces; its own lines are made stronger instead.
+if (store.get('netV', 1) < 2) { store.set('netMode', 'off'); store.set('netV', 2); }
+let netMode = store.get('netMode', 'off');
+if (!(netMode in NET_SHOW)) netMode = 'off';
 let trailsOn = netMode !== 'off';
 const netVis = (id) => (NET_SHOW[netMode] >= (id.startsWith('trails') ? 1 : id.startsWith('net') ? 2 : id.startsWith('roads') ? 3 : 4) ? 'visible' : 'none');
 $('opt-net').value = netMode;
