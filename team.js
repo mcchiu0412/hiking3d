@@ -417,7 +417,12 @@ function renderTeam() {
   tab.textContent = team.on ? `隊伍 ${n + 1} 人` : '隊伍';
   tab.classList.toggle('team-on', team.on);
   $('team-off').hidden = team.on; $('team-on').hidden = !team.on;
-  if (!team.on) { if (!$('team-name').value) $('team-name').value = team.name; return; }
+  if (!team.on) {
+    const set = store.get('teamNameSet', false) && !!team.name;
+    if (set || !$('team-name').value) $('team-name').value = team.name;
+    $('team-name').readOnly = set; $('team-name').classList.toggle('fixed', set);
+    return;
+  }
   const lead = team.role === 'lead';
   $('team-title').textContent = team.tname || '隊伍';
   $('team-role').textContent = lead ? '隊長' : '隊員';
@@ -481,15 +486,26 @@ async function teamInvite() {
   $('team-name').value = team.name;
   $('team-far').value = String(team.far);
   $('team-trails').checked = team.showTrails;
+  // The nickname is the person's name among hikers: once used it stays. (Kept on this phone; there is no account yet.)
+  const nick = () => {
+    if (store.get('teamNameSet', false) && team.name) return team.name;
+    const n = $('team-name').value.trim().slice(0, 12);
+    if (!n) { toast('請先輸入暱稱'); $('team-name').focus(); return ''; }
+    return confirm(`暱稱設定後不能更改。確定使用「${n}」？`) ? n : '';
+  };
+  const nickDone = () => { store.set('teamNameSet', true); renderTeam(); };
   $('team-create').addEventListener('click', async () => {
     ensureAudio();
     const tname = $('team-tname').value.trim();
     if (!tname) { toast('請先輸入隊名'); $('team-tname').focus(); return; }
-    if (await teamJoin(randomCode(6), $('team-name').value, { role: 'lead', tname })) toast('隊伍已建立，你是隊長。按「邀請隊友」把代碼傳給山友。', 6000);
+    const n = nick();
+    if (n && await teamJoin(randomCode(6), n, { role: 'lead', tname })) { nickDone(); toast('隊伍已建立，你是隊長。按「邀請隊友」把代碼傳給山友。', 6000); }
   });
   $('team-join').addEventListener('click', async () => {
     ensureAudio();
-    if (await teamJoin($('team-code').value, $('team-name').value, { role: 'mem', fresh: true })) toast('正在加入隊伍…', 3000);
+    if (!validCode(cleanCode($('team-code').value))) { toast('隊伍代碼應為 6 碼（不含 0、1、O、I、L）'); return; }
+    const n = nick();
+    if (n && await teamJoin($('team-code').value, n, { role: 'mem', fresh: true })) { nickDone(); toast('正在加入隊伍…', 3000); }
   });
   $('team-code').addEventListener('input', () => { $('team-code').value = cleanCode($('team-code').value).slice(0, 6); });
   $('team-invite').addEventListener('click', teamInvite);

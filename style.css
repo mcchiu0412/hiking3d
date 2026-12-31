@@ -222,3 +222,4 @@ body.real .maplibregl-ctrl-scale { display: none; } /* a scale bar means nothing
   #hover-box button { height: 34px; }
   #hover-track { height: max(70px, calc(100dvh - 170px)); }
 }
+#team-name.fixed { background: #f1f4f2; color: #3d5248; border-color: transparent; font-weight: 700; }
