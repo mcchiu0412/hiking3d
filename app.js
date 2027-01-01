@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v94'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v95'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -43,8 +43,8 @@ const store = {
 // the map's own canvas.
 const FONT_K = { std: 1, big: 1.15, huge: 1.3 };
 let fontK = 1;
-function setFont(v) { fontK = FONT_K[v] || 1; document.documentElement.style.setProperty('--fs', fontK); }
-setFont(store.get('font', 'std'));
+function setFont(v) { fontK = FONT_K[v] || 1.3; document.documentElement.style.setProperty('--fs', fontK); }
+setFont(store.get('font', 'huge')); // extra large unless chosen otherwise: older hikers found the text too small
 if (store.get('prefsV', 0) < 71) {
   for (const k of ['base', 'tint', 'contrast', 'shade', 'is3d', 'teamFar', 'teamTrails', 'teamNameSet']) store.del(k);
   store.set('prefsV', 71);
@@ -1630,7 +1630,7 @@ $('peak-n').addEventListener('change', (e) => {
   KIND_MAX[0] = +e.target.value; store.set('peakN', KIND_MAX[0]);
   peaks.key = ''; map.triggerRepaint();
 });
-$('font').value = store.get('font', 'std');
+$('font').value = store.get('font', 'huge');
 $('font').addEventListener('change', (e) => {
   store.set('font', e.target.value); setFont(e.target.value);
   peaks.key = ''; map.triggerRepaint();
