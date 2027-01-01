@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v73'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v74'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -193,8 +193,9 @@ let activeBase = null;
 
 function resolveBase() {
   if (basePref !== 'auto') return basePref;
+  // The Rudy map is in Chinese: a phone set to another language gets OpenTopoMap in Taiwan as well.
   const c = map.getCenter();
-  return inTaiwan(c.lng, c.lat) ? 'rudy' : 'topo';
+  return inTaiwan(c.lng, c.lat) && /^zh\b/i.test(navigator.language || 'zh') ? 'rudy' : 'topo';
 }
 function applyBase() {
   const want = resolveBase();
