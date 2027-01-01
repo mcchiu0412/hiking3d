@@ -473,6 +473,7 @@ function renderTeam() {
   tab.textContent = team.on ? `隊伍 ${n + 1} 人` : '隊伍';
   tab.classList.toggle('team-on', team.on);
   $('team-off').hidden = team.on; $('team-on').hidden = !team.on;
+  renderTeamQr();
   if (!team.on) return;
   const lead = team.role === 'lead';
   $('team-title').textContent = team.tname || '隊伍';
@@ -517,7 +518,58 @@ function renderTeam() {
   }
 }
 
-/* ---------- invitations: the code, as text. A link would open a web page, and there is no web version. ---------- */
+/* ---------- invitations: the code, as text or as a QR code read inside the app. A link would open a web page, and
+   there is no web version. ---------- */
+const teamScripts = {};
+function teamScript(src) { // the QR libraries are only fetched when somebody needs them
+  return teamScripts[src] || (teamScripts[src] = new Promise((ok, no) => {
+    const s = document.createElement('script');
+    s.src = src; s.onload = ok; s.onerror = () => { delete teamScripts[src]; s.remove(); no(new Error('load')); };
+    document.head.append(s);
+  }));
+}
+async function renderTeamQr() {
+  const box = $('team-qr'), want = team.on && team.role === 'lead';
+  box.hidden = !want;
+  if (!want) { box.textContent = ''; box.dataset.code = ''; return; }
+  if (box.dataset.code === team.code) return;
+  const code = box.dataset.code = team.code;
+  try { await teamScript('vendor/qrcode.js'); } catch (e) { box.dataset.code = ''; return; }
+  if (box.dataset.code !== code) return;
+  const q = qrcode(0, 'M');
+  q.addData('HK3D:' + code); q.make();
+  box.innerHTML = q.createSvgTag({ cellSize: 6, margin: 12, scalable: true });
+}
+const scan = { stream: null, timer: 0 };
+function scanStop() {
+  clearInterval(scan.timer);
+  if (scan.stream) scan.stream.getTracks().forEach((t) => t.stop());
+  scan.stream = null; $('scan-video').srcObject = null; $('scan').hidden = true;
+}
+function scanRead(img) {
+  const r = jsQR(img.data, img.width, img.height);
+  const m = r ? /^HK3D:(\d{6})$/.exec(String(r.data).trim()) : null;
+  return m ? m[1] : '';
+}
+async function scanStart() {
+  try {
+    await teamScript('vendor/jsQR.js');
+    scan.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+  } catch (e) { toast('無法開啟相機，請改用輸入代碼', 5000); return; }
+  const v = $('scan-video');
+  v.srcObject = scan.stream; $('scan').hidden = false;
+  try { await v.play(); } catch (e) { /* starts by itself */ }
+  const cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
+  clearInterval(scan.timer);
+  scan.timer = setInterval(() => {
+    if (!v.videoWidth) return;
+    const k = Math.min(1, 640 / v.videoWidth);
+    cv.width = Math.round(v.videoWidth * k); cv.height = Math.round(v.videoHeight * k);
+    cx.drawImage(v, 0, 0, cv.width, cv.height);
+    const code = scanRead(cx.getImageData(0, 0, cv.width, cv.height));
+    if (code) { scanStop(); $('team-code').value = code; $('team-join').click(); }
+  }, 250);
+}
 async function teamInvite() {
   const text = `登山導航隊伍「${team.tname}」邀請你加入。打開 App →「隊伍」→ 輸入代碼 ${team.code}`;
   if (navigator.share) { try { await navigator.share({ text }); return; } catch (e) { if (e.name === 'AbortError') return; } }
@@ -565,6 +617,8 @@ async function teamInvite() {
   });
   $('team-code').addEventListener('input', () => { $('team-code').value = $('team-code').value.replace(/\D/g, '').slice(0, 6); });
   $('team-invite').addEventListener('click', teamInvite);
+  $('team-scan').addEventListener('click', () => { ensureAudio(); if (nick()) scanStart(); });
+  $('scan-cancel').addEventListener('click', scanStop);
   $('team-leave').addEventListener('click', () => {
     const lead = team.role === 'lead';
     if (confirm(lead ? '解散隊伍？所有隊員都會被移出。' : '離開隊伍？隊友將不再看到你的位置。')) teamLeave(false, lead);

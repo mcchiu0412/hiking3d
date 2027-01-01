@@ -22,7 +22,7 @@
 <link rel="apple-touch-icon" href="icons/yushan-180.png">
 <link rel="icon" href="icons/yushan-192.png">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=68">
+<link rel="stylesheet" href="style.css?v=69">
 </head>
 <body>
 <header id="stats">
@@ -111,13 +111,14 @@
       <div class="btns"><button class="btn primary" id="team-create" type="button">建立隊伍</button></div>
       <h3>加入隊伍（我是隊員）</h3>
       <label class="field">隊伍代碼 <input id="team-code" type="text" maxlength="6" placeholder="隊長給的 6 個數字" inputmode="numeric" autocomplete="off"></label>
-      <div class="btns"><button class="btn primary" id="team-join" type="button">加入隊伍</button></div>
+      <div class="btns"><button class="btn primary" id="team-join" type="button">加入隊伍</button><button class="btn" id="team-scan" type="button">掃描 QR 碼</button></div>
       <p class="hint">隊友會在地圖上看到彼此的位置與軌跡，需要手機網路。隊長超過兩星期沒有開啟 App，隊伍自動解散。</p>
     </div>
     <div id="team-on" hidden>
       <p class="teamhead"><b id="team-title"></b><span id="team-role"></span></p>
       <p class="codeline">代碼 <b id="team-code-show"></b><span id="team-net"></span></p>
       <div class="btns"><button class="btn primary" id="team-invite" type="button">邀請隊友</button></div>
+      <div id="team-qr" hidden></div>
       <div id="team-list"></div>
       <label class="field">脫隊提醒距離
         <select id="team-far">
@@ -186,6 +187,12 @@
   </section>
 </main>
 
+<div id="scan" hidden>
+  <video id="scan-video" playsinline muted></video>
+  <p>對準隊長手機上的 QR 碼</p>
+  <button class="btn" id="scan-cancel" type="button">取消</button>
+</div>
+
 <nav id="tabs">
   <button type="button" data-sheet="route">路線</button>
   <button type="button" data-sheet="rec" id="tab-rec">記錄</button>
@@ -195,7 +202,7 @@
 </nav>
 
 <script src="vendor/maplibre-gl.js"></script>
-<script src="app.js?v=68"></script>
-<script src="team.js?v=68"></script>
+<script src="app.js?v=69"></script>
+<script src="team.js?v=69"></script>
 </body>
 </html>

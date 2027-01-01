@@ -222,3 +222,12 @@ body.real .maplibregl-ctrl-scale { display: none; } /* a scale bar means nothing
   #hover-box button { height: 34px; }
   #hover-track { height: max(70px, calc(100dvh - 170px)); }
 }
+
+/* team: the leader's QR code, and the camera view that reads it */
+#team-qr { width: 190px; margin: 6px auto 2px; }
+#team-qr svg { display: block; width: 100%; height: auto; }
+#scan { position: fixed; inset: 0; z-index: 50; background: #000; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; padding-bottom: calc(28px + env(safe-area-inset-bottom)); }
+#scan[hidden] { display: none; }
+#scan video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+#scan p { position: relative; margin: 0 0 14px; color: #fff; font-size: 16px; text-shadow: 0 1px 3px #000; }
+#scan .btn { position: relative; min-width: 120px; }
