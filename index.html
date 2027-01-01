@@ -22,7 +22,7 @@
 <link rel="apple-touch-icon" href="icons/yushan-180.png">
 <link rel="icon" href="icons/yushan-192.png">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=0.10.0">
+<link rel="stylesheet" href="style.css?v=0.11.0">
 </head>
 <body>
 <header id="stats">
@@ -106,6 +106,10 @@
   <section class="sheet" id="sheet-team" hidden>
     <h2>隊伍<button class="x" type="button" data-close>關閉</button></h2>
     <div id="team-off">
+      <div id="team-mine" hidden>
+        <h3>我的隊伍</h3>
+        <div id="team-mine-list"></div>
+      </div>
       <h3>建立隊伍（我當隊長）</h3>
       <label class="field">隊名 <input id="team-tname" type="text" maxlength="16" placeholder="例如：玉山主峰" autocomplete="off"></label>
       <div class="btns"><button class="btn primary" id="team-create" type="button">建立隊伍</button></div>
@@ -130,6 +134,9 @@
         </select>
       </label>
       <div id="team-qr" hidden></div>
+      <label class="field" id="team-heir-row" hidden>指派新隊長
+        <select id="team-heir"></select>
+      </label>
       <div id="team-list"></div>
       <div id="team-chat" hidden></div>
       <form id="team-say"><input id="team-msg" type="text" maxlength="100" placeholder="留言給隊友" autocomplete="off" enterkeyhint="send"><button class="btn primary" type="submit">送出</button></form>
@@ -144,7 +151,7 @@
           <option value="2000">2 公里</option>
         </select>
       </label>
-      <div class="btns"><button class="btn primary" id="team-keep" type="button" hidden>存下隊員軌跡</button><button class="btn danger" id="team-leave" type="button">離開隊伍</button></div>
+      <div class="btns"><button class="btn primary" id="team-keep" type="button" hidden>存下隊員軌跡</button><button class="btn" id="team-away" type="button">暫離</button><button class="btn danger" id="team-leave" type="button">離開隊伍</button></div>
     </div>
   </section>
 
@@ -231,7 +238,7 @@
 </nav>
 
 <script src="vendor/maplibre-gl.js"></script>
-<script src="app.js?v=0.10.0"></script>
-<script src="team.js?v=0.10.0"></script>
+<script src="app.js?v=0.11.0"></script>
+<script src="team.js?v=0.11.0"></script>
 </body>
 </html>
