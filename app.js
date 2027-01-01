@@ -3,7 +3,7 @@
 
 // Shown on the map. major.minor.patch: 0.x while the app is still being tested; minor goes up with a new feature
 // (patch back to 0), patch with a correction only. Raise it with every release, together with the three ?v= in index.html.
-const APP_VERSION = 'v0.15.1';
+const APP_VERSION = 'v0.16.0';
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -1428,6 +1428,7 @@ async function addPhoto(blob, inAlbum) {
     id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
     lon: +p[0].toFixed(6), lat: +p[1].toFixed(6), ele: p[2] == null ? null : +p[2].toFixed(1), t: Date.now(), note: '',
   };
+  if (inAlbum) m.app = 1; // the album has it too: not offered again when photos are added from the album
   rec.photos.push(m); // named before it is stored, so that a clean-up in between does not take it for a leftover
   try { await photoDb.put(m.id, blob); }
   catch (e) { rec.photos.pop(); toast('儲存空間不足，照片沒有放進軌跡。', 6000); return; }
@@ -1553,34 +1554,118 @@ function posAt(tp, t) {
   const p = tp[lo], q = tp[hi], k = q[3] > p[3] ? (t - p[3]) / (q[3] - p[3]) : 0;
   return [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k, p[2] != null && q[2] != null ? p[2] + (q[2] - p[2]) * k : (p[2] != null ? p[2] : q[2])];
 }
-async function importPhotos(files) {
+// A photo taken in the app is in the album as well, with a time a few seconds off: it is not taken a second time.
+const photoHas = (item, t) => item.photos.some((x) => Math.abs(x.t - t) < (x.app ? 6000 : 1000));
+// the chosen track and its points that have a time, or null (said on screen) when photos cannot be placed on it
+function photoTrack() {
   const item = route && library.find((r) => r.id === route.id);
-  if (!item || !files.length) return;
+  if (!item) return null;
   const tp = item.pts.filter((p) => p[3] != null).sort((x, y) => x[3] - y[3]);
-  if (tp.length < 2) { toast('這條路線沒有時間資料，無法依時間放照片。', 6000); return; }
+  if (tp.length < 2) { toast('這條路線沒有時間資料，無法依時間放照片。', 6000); return null; }
   if (!item.photos) item.photos = [];
-  let ok = 0, out = 0, dup = 0, full = false;
-  toast('正在比對照片時間…', 60000);
-  for (const f of files) {
-    let t = await exifTime(f);
-    if (t == null) t = f.lastModified || null;
-    const p = t == null ? null : posAt(tp, t);
+  return { item, tp };
+}
+// list: [{ t: time taken (ms) or null, get(): the picture }]
+async function placePhotos(item, tp, list) {
+  let ok = 0, out = 0, dup = 0, bad = 0, full = false;
+  for (const e of list) {
+    const p = e.t == null ? null : posAt(tp, e.t);
     if (!p) { out++; continue; }
-    if (item.photos.some((x) => Math.abs(x.t - t) < 1000)) { dup++; continue; }
+    if (photoHas(item, e.t)) { dup++; continue; }
+    let blob = null;
+    try { blob = await e.get(); } catch (err) { /* counted below */ }
+    if (!blob || !blob.size) { bad++; continue; }
     const m = {
       id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-      lon: +p[0].toFixed(6), lat: +p[1].toFixed(6), ele: p[2] == null ? null : +p[2].toFixed(1), t, note: '',
+      lon: +p[0].toFixed(6), lat: +p[1].toFixed(6), ele: p[2] == null ? null : +p[2].toFixed(1), t: e.t, note: '',
     };
     item.photos.push(m);
-    try { await photoDb.put(m.id, f); ok++; } catch (e) { item.photos.pop(); full = true; break; }
+    try { await photoDb.put(m.id, blob); ok++; } catch (err) { item.photos.pop(); full = true; break; }
+    if (list.length > 3) toast(`正在加入照片… ${ok}／${list.length}`, 60000);
   }
   item.photos.sort((x, y) => x.t - y.t);
   try { await lib.put(item); } catch (e) { /* stays in memory */ }
   if (route && route.id === item.id) route.photos = item.photos;
   renderPhotoMarks(); renderRouteList();
-  toast(`已加入 ${ok} 張照片` + (out ? `；${out} 張不在這條軌跡的時間內` : '') + (dup ? `；${dup} 張已經加過` : '') + (full ? '；儲存空間不足，其餘沒有加入' : '') + '。', 8000);
+  toast(`已加入 ${ok} 張照片` + (out ? `；${out} 張不在這條軌跡的時間內` : '') + (dup ? `；${dup} 張已經加過` : '') + (bad ? `；${bad} 張讀不到` : '') + (full ? '；儲存空間不足，其餘沒有加入' : '') + '。', 8000);
 }
-$('route-photo').addEventListener('click', () => { $('photo-pick').value = ''; $('photo-pick').click(); });
+// from the phone's own picture chooser (browser, or when the app may not read the album): it shows every picture,
+// the ones from outside the time of the track are left out afterwards
+async function importPhotos(files) {
+  const k = photoTrack();
+  if (!k || !files.length) return;
+  toast('正在比對照片時間…', 60000);
+  const list = [];
+  for (const f of files) {
+    let t = await exifTime(f);
+    if (t == null) t = f.lastModified || null;
+    list.push({ t, get: async () => f });
+  }
+  await placePhotos(k.item, k.tp, list);
+}
+/* In the Android app the album is read directly (native part PhotoPick): only the pictures taken during the track are
+   shown, all ticked; the ones not wanted are unticked. */
+const NATIVE_PICK = hasPlugin('PhotoPick');
+let pickDenied = false, pickList = [], pickFor = null;
+function renderPickCount() {
+  const n = pickList.filter((x) => x.on).length;
+  $('pick-add').textContent = `加入 ${n} 張`; $('pick-add').disabled = !n;
+}
+async function openPick() {
+  const k = photoTrack();
+  if (!k) return;
+  let r;
+  try {
+    r = await Capacitor.nativePromise('PhotoPick', 'list', { from: String(k.tp[0][3] - PHOTO_EDGE), to: String(k.tp[k.tp.length - 1][3] + PHOTO_EDGE) });
+  } catch (e) {
+    pickDenied = true; // the next press goes to the phone's own chooser
+    toast('沒有讀取相片的權限。再按一次「加入照片」會改用手機的選圖畫面。', 8000);
+    return;
+  }
+  pickList = ((r && r.photos) || []).map((x) => ({ id: x.id, t: +x.t, on: true })).filter((x) => isFinite(x.t) && !photoHas(k.item, x.t));
+  if (!pickList.length) { toast('相簿裡沒有這條軌跡時間內、還沒加入的照片。', 6000); return; }
+  pickFor = k;
+  const z = (v) => String(v).padStart(2, '0'), box = $('pick-grid');
+  box.textContent = '';
+  for (const x of pickList) {
+    const d = new Date(x.t), b = document.createElement('button'), im = document.createElement('img'), tm = document.createElement('span');
+    b.type = 'button'; b.className = 'pcell on'; tm.textContent = `${z(d.getHours())}:${z(d.getMinutes())}`;
+    b.append(im, tm);
+    b.addEventListener('click', () => { x.on = !x.on; b.classList.toggle('on', x.on); renderPickCount(); });
+    x.img = im; box.appendChild(b);
+  }
+  $('pick-title').textContent = `這條軌跡時間內拍的照片：${pickList.length} 張`;
+  renderPickCount();
+  $('pick').hidden = false;
+  const mine = pickList;
+  for (const x of mine) {
+    if ($('pick').hidden || pickList !== mine) break;
+    try { x.img.src = 'data:image/jpeg;base64,' + (await Capacitor.nativePromise('PhotoPick', 'thumb', { id: x.id })).data; } catch (e) { /* stays blank */ }
+  }
+}
+// the picture file, fetched in parts: one very long text would not get through from the native side
+async function pickRead(id) {
+  const CH = 1048576, parts = [];
+  for (let off = 0; ; off += CH) {
+    const r = await Capacitor.nativePromise('PhotoPick', 'read', { id, offset: String(off), length: String(CH) });
+    const n = +r.n;
+    if (n > 0) parts.push(await (await fetch('data:application/octet-stream;base64,' + r.data)).arrayBuffer());
+    if (!(n >= CH)) break;
+  }
+  return new Blob(parts, { type: 'image/jpeg' });
+}
+$('pick-cancel').addEventListener('click', () => { $('pick').hidden = true; pickList = []; });
+$('pick-add').addEventListener('click', async () => {
+  const sel = pickList.filter((x) => x.on), k = pickFor;
+  $('pick').hidden = true; pickList = [];
+  if (!sel.length || !k) return;
+  toast('正在加入照片…', 60000);
+  await placePhotos(k.item, k.tp, sel.map((x) => ({ t: x.t, get: () => pickRead(x.id) })));
+});
+$('route-photo').addEventListener('click', () => {
+  if (NATIVE_PICK && !pickDenied) { openPick(); return; }
+  $('photo-pick').value = ''; $('photo-pick').click();
+});
 $('photo-pick').addEventListener('change', (ev) => importPhotos(Array.from(ev.target.files)));
 
 /* KMZ: a zip file with doc.kml (the track and one pin per photo) and the pictures, reduced so that the file can be sent. */

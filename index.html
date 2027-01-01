@@ -22,7 +22,7 @@
 <link rel="apple-touch-icon" href="icons/yushan-180.png">
 <link rel="icon" href="icons/yushan-192.png">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=0.15.1">
+<link rel="stylesheet" href="style.css?v=0.16.0">
 </head>
 <body>
 <header id="stats">
@@ -242,6 +242,14 @@
     <button class="btn primary" id="photo-close" type="button">關閉</button>
   </div>
 </div>
+<div id="pick" hidden>
+  <p id="pick-title"></p>
+  <div id="pick-grid"></div>
+  <div class="photo-btns">
+    <button class="btn" id="pick-cancel" type="button">取消</button>
+    <button class="btn primary" id="pick-add" type="button">加入</button>
+  </div>
+</div>
 <input id="photo-file" type="file" accept="image/*" capture="environment" hidden>
 <input id="photo-pick" type="file" accept="image/*" multiple hidden>
 
@@ -254,7 +262,7 @@
 </nav>
 
 <script src="vendor/maplibre-gl.js"></script>
-<script src="app.js?v=0.15.1"></script>
-<script src="team.js?v=0.15.1"></script>
+<script src="app.js?v=0.16.0"></script>
+<script src="team.js?v=0.16.0"></script>
 </body>
 </html>
