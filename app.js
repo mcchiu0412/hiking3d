@@ -3,7 +3,7 @@
 
 // Shown on the map. major.minor.patch: 0.x while the app is still being tested; minor goes up with a new feature
 // (patch back to 0), patch with a correction only. Raise it with every release, together with the three ?v= in index.html.
-const APP_VERSION = 'v0.13.1';
+const APP_VERSION = 'v0.14.0';
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -664,7 +664,18 @@ function renderReal() {
   if (!real.on) return;
   real.raf = requestAnimationFrame(renderReal);
   const now = performance.now();
-  if (now - real.t < 50) return;
+  // After a swipe the view keeps turning and slows down, like something with weight.
+  if (real.vel && real.man && !real.touching) {
+    const dt = Math.min(64, now - (real.velT || now));
+    real.velT = now;
+    real.man.h = ((real.man.h + real.vel.h * dt) % 360 + 360) % 360;
+    real.man.p = Math.max(real.hover ? 5 : 25, Math.min(140, real.man.p + real.vel.p * dt));
+    const f = Math.exp(-dt / REAL_GLIDE);
+    real.vel.h *= f; real.vel.p *= f;
+    if (Math.hypot(real.vel.h, real.vel.p) < 0.004) real.vel = null;
+  }
+  // every frame while a finger turns the view or it still glides: anything slower looks jerky under the finger
+  if (now - real.t < (real.touching || real.vel ? 12 : 50)) return;
   real.t = now;
   const pos = viewPos() || real.anchor;
   const g = groundEle(pos[0], pos[1]);
@@ -672,7 +683,7 @@ function renderReal() {
   if (g != null) real.ground = real.ground == null || g > real.ground ? g : real.ground + (g - real.ground) * 0.2;
   const ground = real.ground != null ? real.ground : (!sim && fix && fix.alt != null ? fix.alt : 0);
   // A finger on the screen has the last word, until the phone itself is clearly turned or tilted again.
-  if (real.man && !real.touching && real.h != null) {
+  if (real.man && !real.touching && !real.vel && real.h != null) {
     if (!real.ref) real.ref = { h: real.h, p: real.p };
     else if (Math.abs(((real.h - real.ref.h + 540) % 360) - 180) > REAL_BACK_TURN || Math.abs(real.p - real.ref.p) > REAL_BACK_TILT) { real.man = null; real.ref = null; }
   }
@@ -727,23 +738,35 @@ function setHoverH(h, save) {
   hoverLabel();
 }
 const REAL_BACK_TURN = 25, REAL_BACK_TILT = 15; // degrees the phone has to move before it takes the view back
-// Real view: a finger dragged over the screen turns the view, the scene following the finger.
+// Real view: a finger dragged over the screen turns the view. The view turns REAL_DRAG times further than the scene
+// under the finger would, so a short stroke looks well around; a stroke let go in motion glides on and fades out
+// over REAL_GLIDE (ms, the time to fall to about a third).
+const REAL_DRAG = 1.6, REAL_GLIDE = 320, REAL_VMAX = 0.3; // REAL_VMAX: degrees per ms
 {
   const cv = map.getCanvas();
-  let last = null;
+  let last = null, v = { h: 0, p: 0 };
   const start = (x, y) => {
     if (!real.on) return;
-    last = { x, y }; real.touching = true; real.ref = null;
+    last = { x, y, t: performance.now() }; real.touching = true; real.ref = null; real.vel = null; v = { h: 0, p: 0 };
     if (!real.man) real.man = { h: map.getBearing(), p: map.getPitch() };
   };
   const move = (x, y) => {
     if (!real.on || !last || !real.man) return;
-    const k = REAL_FOV / Math.max(200, cv.clientHeight); // degrees per pixel: the scene stays under the finger
-    real.man.h = ((real.man.h - (x - last.x) * k) % 360 + 360) % 360;
-    real.man.p = Math.max(real.hover ? 5 : 25, Math.min(140, real.man.p + (y - last.y) * k));
-    last = { x, y };
+    const k = REAL_DRAG * REAL_FOV / Math.max(200, cv.clientHeight); // degrees per pixel
+    const dh = -(x - last.x) * k, dp = (y - last.y) * k, now = performance.now(), dt = Math.max(1, now - last.t);
+    real.man.h = ((real.man.h + dh) % 360 + 360) % 360;
+    real.man.p = Math.max(real.hover ? 5 : 25, Math.min(140, real.man.p + dp));
+    const w = Math.min(1, dt / 60); // the speed of the last moments of the stroke, a single event weighing little
+    v = { h: v.h * (1 - w) + dh / dt * w, p: v.p * (1 - w) + dp / dt * w };
+    last = { x, y, t: now };
   };
-  const end = () => { last = null; real.touching = false; real.ref = null; };
+  const end = () => {
+    if (last && real.on && real.man && performance.now() - last.t < 90) { // let go in motion, not after resting
+      const s = Math.hypot(v.h, v.p), f = s > REAL_VMAX ? REAL_VMAX / s : 1;
+      if (s > 0.02) { real.vel = { h: v.h * f, p: v.p * f }; real.velT = performance.now(); }
+    }
+    last = null; real.touching = false; real.ref = null;
+  };
   cv.addEventListener('touchstart', (e) => { if (e.touches.length === 1) start(e.touches[0].clientX, e.touches[0].clientY); else end(); }, { passive: true });
   cv.addEventListener('touchmove', (e) => { if (e.touches.length === 1) move(e.touches[0].clientX, e.touches[0].clientY); }, { passive: true });
   cv.addEventListener('touchend', (e) => { if (e.touches.length === 0) end(); }, { passive: true });
@@ -757,7 +780,7 @@ const REAL_BACK_TURN = 25, REAL_BACK_TILT = 15; // degrees the phone has to move
 function setRealView(on) {
   on = !!on;
   if (on === real.on) return;
-  real.on = on; real.key = ''; real.man = null; real.ref = null; real.touching = false;
+  real.on = on; real.key = ''; real.man = null; real.ref = null; real.touching = false; real.vel = null;
   if (on) setBird(false);
   $('b-real').classList.toggle('on', on);
   $('hover-box').hidden = !on;
