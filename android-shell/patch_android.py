@@ -27,3 +27,26 @@ for d in glob.glob(os.path.join(res, 'mipmap-*')):
     for name in ('ic_launcher.png', 'ic_launcher_round.png', 'ic_launcher_foreground.png'):
         shutil.copyfile(icon, os.path.join(d, name)); n += 1
 print('manifest additions:\n' + add + 'icons written: %d' % n)
+
+# The signing key: always the one the workflow writes from the repository secret, so that a new APK installs over the
+# old one. Named here because the build did not pick it up from the default place by itself.
+bg = os.path.join(root, 'android', 'app', 'build.gradle')
+g = open(bg, encoding='utf-8').read()
+if 'hk3dKey' not in g:
+    g += '''
+android {
+    signingConfigs {
+        debug {
+            def hk3dKey = new File(System.getProperty('user.home'), '.android/debug.keystore')
+            if (!hk3dKey.exists()) { throw new GradleException('signing key missing: ' + hk3dKey) }
+            storeFile hk3dKey
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+            storeType 'pkcs12'
+        }
+    }
+}
+'''
+    open(bg, 'w', encoding='utf-8', newline='\n').write(g)
+    print('signing config added')
