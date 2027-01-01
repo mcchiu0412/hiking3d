@@ -3,7 +3,7 @@
 
 // Shown on the map. major.minor.patch: 0.x while the app is still being tested; minor goes up with a new feature
 // (patch back to 0), patch with a correction only. Raise it with every release, together with the three ?v= in index.html.
-const APP_VERSION = 'v0.17.2';
+const APP_VERSION = 'v0.17.3';
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -1835,9 +1835,9 @@ function startReplay(item) {
   const dur = Math.max(20, Math.min(300, route.total / 1000 * 15)) * 1000;
   const tA = pts[0][3], tB = pts[pts.length - 1][3];
   // How near the camera flies follows the size of the track: a walk around the block is watched from close by, a
-  // day in the mountains from further off. z0 is two steps closer than the view that shows the whole track.
+  // day in the mountains from further off. z0 is two and a half steps closer than the view that shows the whole track.
   const bb = routeBounds(0), fit = map.cameraForBounds([[bb.w, bb.s], [bb.e, bb.n]], { padding: 40 });
-  const z0 = Math.max(15.1, Math.min(19, ((fit && fit.zoom) || 13) + 2));
+  const z0 = Math.max(15.7, Math.min(19.5, ((fit && fit.zoom) || 13) + 2.6));
   const look = Math.max(12, Math.min(150, route.total / 12)); // how far ahead the camera looks to find its direction
   replay = { on: false, z0 };
   const p0 = replayPos(0), q0 = replayPos(Math.min(route.total, look)), c0 = replayCam(0);
