@@ -247,3 +247,10 @@ body.real .maplibregl-ctrl-scale { display: none; } /* a scale bar means nothing
 #team-chat .mine b { color: #1f6f54; }
 #team-say { display: flex; gap: 8px; margin: 6px 0 10px; }
 #team-say input { flex: 1; min-width: 0; font: inherit; padding: 9px 10px; border-radius: 8px; border: 1px solid #b9c6bf; }
+/* on the map while the leader is following the team */
+#team-banner {
+  position: absolute; z-index: 3; left: calc(env(safe-area-inset-left) + 6px); top: 28px; pointer-events: none;
+  max-width: calc(100% - 84px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 13px; font-weight: 700; color: #fff; background: rgba(198,40,40,.92); padding: 3px 10px; border-radius: 12px;
+}
+#team-banner::before { content: '● '; }

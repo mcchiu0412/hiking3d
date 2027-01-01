@@ -31,7 +31,7 @@ const team = {
   on: false, code: '', name: store.get('teamName', ''), id: store.get('teamId', ''),
   key: null, topic: '', conns: [], members: new Map(),
   lastSent: 0, lastPos: null, trail: [], trailSent: 0, trailDirty: false, trailChunks: 0,
-  far: store.get('teamFar', 500), leadRec: false, recId: 0, track: false, chat: [], shown: '', timer: 0, offlineSince: 0,
+  far: store.get('teamFar', 500), leadRec: false, recId: 0, track: false, leaderName: '', chat: [], shown: '', timer: 0, offlineSince: 0,
   role: 'mem', tname: '', created: 0, leaderId: '', leaderSeen: 0, infoT: 0, infoSent: 0, out: [], dup: new Set(),
   fresh: false, onlineAt: 0,
 };
@@ -229,7 +229,7 @@ async function teamSendInfo(end) {
   const now = Date.now();
   if (rec.on && !team.recId) team.recId = now; // one number per recording: the members' trails belong to it
   team.infoSent = now; team.leaderSeen = now; teamSave();
-  teamPublish('g', await teamSeal({ id: team.id, g: 1, tn: team.tname, c: team.created, t: now, out: team.out, end: end ? 1 : 0, rec: rec.on ? 1 : 0, rs: team.recId, trk: team.track ? 1 : 0 }), true);
+  teamPublish('g', await teamSeal({ id: team.id, g: 1, tn: team.tname, c: team.created, t: now, out: team.out, end: end ? 1 : 0, rec: rec.on ? 1 : 0, rs: team.recId, trk: team.track ? 1 : 0, ln: team.name }), true);
 }
 // The leader started, paused or cleared the recording.
 function teamRecChanged(cleared) {
@@ -349,6 +349,7 @@ async function teamReceive(topic, bytes) {
     const wasFresh = team.fresh;
     team.infoT = msg.t; team.leaderId = id; team.created = msg.c; team.fresh = false;
     team.tname = String(msg.tn || '').trim().slice(0, 16);
+    team.leaderName = String(msg.ln || '').trim().slice(0, 12);
     team.out = Array.isArray(msg.out) ? msg.out.filter((x) => typeof x === 'string').slice(0, 100) : [];
     if (msg.end) { await teamLeave(true, false); toast('隊長已解散隊伍。', 8000); return; }
     if (now - msg.t > TEAM_EXPIRE) { await teamLeave(true, false); toast('隊長已超過兩星期沒有開啟 App，隊伍自動解散。', 8000); return; }
@@ -598,6 +599,12 @@ function renderTeam() {
   tab.textContent = team.on ? `隊伍 ${n + 1} 人` : '隊伍';
   tab.classList.toggle('team-on', team.on);
   $('team-off').hidden = team.on; $('team-on').hidden = !team.on;
+  { // on the map, for everybody, as long as positions are being followed
+    const lm = team.members.get(team.leaderId);
+    const who = team.role === 'lead' ? team.name : (lm && lm.name) || team.leaderName;
+    $('team-banner').hidden = !(team.on && team.track);
+    $('team-banner').textContent = `${team.tname || '隊伍'} 隊長${who ? ' ' + who : ''} 定位中`;
+  }
   renderTeamQr(); teamMyFlag();
   if (!team.on) return;
   const lead = team.role === 'lead';
@@ -751,14 +758,15 @@ async function teamInvite() {
   $('team-invite').addEventListener('click', teamInvite);
   $('team-track').addEventListener('click', () => {
     if (team.role !== 'lead') return;
-    if (!team.track && !confirm('開始追蹤隊員位置？所有隊員會收到通知，之後彼此看得到位置。')) return;
+    if (!team.track && !confirm('開始追蹤隊員位置？所有隊員會收到通知，之後彼此看得到位置，並開始記錄軌跡。')) return;
     team.track = !team.track; teamSave();
+    if (team.track && !rec.on) $('rec-toggle').click(); // following the team starts the recording, and with it everybody's trail
     if (!team.track) { // the positions on this phone go too
       for (const m of team.members.values()) { m.p = null; if (m.marker) { m.marker.remove(); m.marker = null; } }
     }
     team.lastSent = 0; teamSendInfo(false); teamSend(true);
     renderTeam(); renderTeamTrails();
-    toast(team.track ? '已開始追蹤，隊員會收到通知。' : '已停止追蹤，不再分享位置。', 6000);
+    toast(team.track ? '已開始追蹤並記錄軌跡，隊員會收到通知。' : '已停止追蹤，不再分享位置。你自己的軌跡記錄仍在進行。', 7000);
   });
   $('team-say').addEventListener('submit', (e) => {
     e.preventDefault(); ensureAudio();
