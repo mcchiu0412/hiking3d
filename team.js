@@ -298,7 +298,19 @@ teamTick.n = 0;
 // Called for every position. With the screen off timers run late or not at all, positions keep coming: they drive
 // the sending, the keep-alive and the reconnecting then.
 let teamFixAt = 0, teamRetryAt = 0;
+// The leader's own position carries the flag too. A marker of its own: the position mark turns and tilts with the map.
+let teamFlag = null;
+function teamMyFlag() {
+  const want = team.on && team.role === 'lead' && !!fix;
+  if (!want) { if (teamFlag) { teamFlag.remove(); teamFlag = null; } return; }
+  if (!teamFlag) {
+    const el = document.createElement('div');
+    el.className = 'myflag';
+    teamFlag = new maplibregl.Marker({ element: el, anchor: 'bottom-left', offset: [-2, -6], opacityWhenCovered: '1' }).setLngLat(fix.p).addTo(map);
+  } else teamFlag.setLngLat(fix.p);
+}
 function teamOnFix() {
+  teamMyFlag();
   if (!team.on) return;
   const now = Date.now();
   if (now - teamFixAt < 4000) return;
@@ -474,7 +486,7 @@ function renderTeam() {
   tab.textContent = team.on ? `隊伍 ${n + 1} 人` : '隊伍';
   tab.classList.toggle('team-on', team.on);
   $('team-off').hidden = team.on; $('team-on').hidden = !team.on;
-  renderTeamQr();
+  renderTeamQr(); teamMyFlag();
   if (!team.on) return;
   const lead = team.role === 'lead';
   $('team-title').textContent = team.tname || '隊伍';

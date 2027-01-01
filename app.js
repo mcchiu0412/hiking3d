@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v71'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v72'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -911,7 +911,17 @@ function renderRouteList() {
     const exp = document.createElement('button');
     exp.type = 'button'; exp.className = 'exp'; exp.textContent = '匯出';
     exp.addEventListener('click', () => exportTrack(r.name, r.pts));
-    row.append(pick, exp, del);
+    const ren = document.createElement('button');
+    ren.type = 'button'; ren.className = 'exp'; ren.textContent = '改名';
+    ren.addEventListener('click', async () => {
+      const n = (prompt('路線名稱', r.name) || '').trim().slice(0, 60);
+      if (!n || n === r.name) return;
+      r.name = n;
+      if (route && route.id === r.id) { route.name = n; renderRouteInfo(); }
+      try { await lib.put(r); } catch (e) { toast('無法保存新名稱', 5000); }
+      renderRouteList();
+    });
+    row.append(pick, ren, exp, del);
     box.appendChild(row);
   }
 }
