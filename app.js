@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v89'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v90'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -792,16 +792,21 @@ function setRealView(on) {
 let birdOn = false; // summit names stay on after bird's-eye until the map is flattened or the position button is pressed
 function setBird(on) { // the dark button: moving the map picks a place
   birdOn = on; $('b-bird').classList.toggle('on', on);
+  if (!on) setBirdTurn(false);
   if (!on && map.getPadding().top) map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 }); // the place back in the middle
 }
 // The first press looks from the south to the north; every further press turns the view an eighth of a circle to
 // the right, around the same place, to look at what lies around it.
 let birdBrg = 0;
+// The button reads 旋轉 while its next press turns the view; after the map was moved by hand or the compass was
+// pressed it reads 鳥瞰 again and the next press looks from the south once more.
+let birdTurn = false;
+function setBirdTurn(on) { birdTurn = on; $('b-bird').textContent = on ? '旋轉' : '鳥瞰'; }
 const BIRD_Y = 2 / 3;
 function birdseye(north) {
-  birdBrg = birdOn && !real.on && !north ? (birdBrg + 45) % 360 : 0;
+  birdBrg = birdTurn && birdOn && !real.on && !north ? (birdBrg + 45) % 360 : 0;
   setRealView(false);
-  setBird(true); fitSeq++; // cancels a pending re-framing
+  setBird(true); setBirdTurn(!north); fitSeq++; // cancels a pending re-framing
   if (!is3d) set3d(true, false);
   const c = viewPos() || map.getCenter().toArray();
   const brg = birdBrg;
@@ -1379,6 +1384,7 @@ map.on('move', (e) => {
   sim = [+c.lng.toFixed(6), +c.lat.toFixed(6)];
   simName = ''; simNameEl.textContent = ''; simNameEl.hidden = true;
   simMarker.setLngLat(sim).addTo(map);
+  if (birdTurn) setBirdTurn(false);
   if (!panPick) { panPick = true; renderPick(); }
 });
 const panDone = () => {
