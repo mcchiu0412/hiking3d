@@ -22,7 +22,7 @@
 <link rel="apple-touch-icon" href="icons/yushan-180.png">
 <link rel="icon" href="icons/yushan-192.png">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=0.9.0">
+<link rel="stylesheet" href="style.css?v=0.10.0">
 </head>
 <body>
 <header id="stats">
@@ -113,13 +113,22 @@
       <label class="field">隊伍代碼 <input id="team-code" type="text" maxlength="6" placeholder="隊長給的 6 個數字" inputmode="numeric" autocomplete="off"></label>
       <label class="radio"><input type="checkbox" id="team-watch"> 我是留守人（不上山，只接收隊員軌跡）</label>
       <div class="btns"><button class="btn primary" id="team-join" type="button">加入隊伍</button><button class="btn" id="team-scan" type="button">掃描 QR 碼</button></div>
-      <p class="hint">隊長按「追蹤隊員位置」後，隊友才會在地圖上看到彼此的位置，隊員會收到通知。需要手機網路。隊長超過兩星期沒有開啟 App，隊伍自動解散。</p>
+      <p class="hint">隊長按「追蹤隊員位置」後，隊友才會在地圖上看到彼此的位置，隊員會收到通知。需要手機網路。隊長超過三個月沒有開啟 App，隊伍自動解散。</p>
     </div>
     <div id="team-on" hidden>
       <p class="teamhead"><b id="team-title"></b><span id="team-role"></span></p>
       <p class="codeline">代碼 <b id="team-code-show"></b><span id="team-net"></span></p>
       <p id="team-state"></p>
       <div class="btns"><button class="btn primary" id="team-invite" type="button">邀請隊友</button><button class="btn primary" id="team-track" type="button" hidden>追蹤隊員位置</button></div>
+      <label class="field" id="team-hours-row" hidden>追蹤時間
+        <select id="team-hours">
+          <option value="0">不限</option>
+          <option value="8">8 小時</option>
+          <option value="24">1 天</option>
+          <option value="48">2 天</option>
+          <option value="72">3 天</option>
+        </select>
+      </label>
       <div id="team-qr" hidden></div>
       <div id="team-list"></div>
       <div id="team-chat" hidden></div>
@@ -222,7 +231,7 @@
 </nav>
 
 <script src="vendor/maplibre-gl.js"></script>
-<script src="app.js?v=0.9.0"></script>
-<script src="team.js?v=0.9.0"></script>
+<script src="app.js?v=0.10.0"></script>
+<script src="team.js?v=0.10.0"></script>
 </body>
 </html>
