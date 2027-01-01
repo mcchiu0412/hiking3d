@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v74'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v75'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -540,13 +540,21 @@ function onFix(pos) {
   if (firstFix) {
     firstFix = false;
     if (autoReal && !real.on && !navOn && !document.querySelector('.sheet:not([hidden])')) {
-      // open straight into real view: it is what sets this app apart
+      // Open straight into the bird's-eye view of where you stand. The map was somewhere else until now: go there
+      // first and wait for the terrain of the place, without which the camera ends up in the ground.
+      map.jumpTo({ center: fix.p, zoom: Math.max(map.getZoom(), 14) });
+      const t0 = Date.now();
+      const go = () => {
+        if (!autoReal || real.on || navOn || !fix) return; // the user has started doing something else
+        if (groundEle(fix.p[0], fix.p[1]) == null && Date.now() - t0 < 8000) { setTimeout(go, 300); return; }
+        autoReal = false;
+        birdseye();
+      };
+      setTimeout(go, 300);
+    } else {
       autoReal = false;
-      setRealView(true, false);
-      if (real.h == null) toast('實景模式：點一下畫面啟用指南針，畫面就會跟著手機的方向轉。左側拉桿可升空看遠方。按「實景」可回到地圖。', 8000);
-      else toast('實景模式：轉動手機環顧四周。按「實景」可回到地圖。', 5000);
-    } else if (follow) map.flyTo({ center: fix.p, zoom: Math.max(map.getZoom(), 15), duration: 1200 });
-    autoReal = false;
+      if (follow) map.flyTo({ center: fix.p, zoom: Math.max(map.getZoom(), 15), duration: 1200 });
+    }
   } else if (follow) {
     // While the map keeps gliding after you it never takes up the ground height of the new place: after a jump from
     // the mountains to the plains the centre stayed 3900 m up, the camera kilometres too high and your own mark far
@@ -1562,7 +1570,7 @@ map.on('load', () => {
   })();
   renderRec(true);
   if (rec.on) { startGps(); setFollow(1); setWake(); }
-  else { startGps(); setFollow(1); } // ask for the position straight away: the app opens in real view from where you stand
+  else { startGps(); setFollow(1); } // ask for the position straight away: the app opens in bird's-eye view of where you stand
   window._ready = true;
 });
 
