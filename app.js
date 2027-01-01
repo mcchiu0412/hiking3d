@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v98'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v99'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -818,6 +818,26 @@ function birdseye(north) {
   if (!is3d) set3d(true, false);
   const c = viewPos() || map.getCenter().toArray();
   const brg = birdBrg;
+  // The place can be far from what the map shows (back to your own position from a place found by search). The
+  // terrain there is not loaded then, and the camera kept the height of the ground it came from: from a high
+  // mountain back to the plains it ended up kilometres too high, the position out of sight. Go there first, at the
+  // best height known, and place the camera once the terrain of the place has arrived.
+  if (dist(map.getCenter().toArray(), c) > 2000) {
+    const g0 = groundEle(c[0], c[1]);
+    map.setCenterClampedToGround(false);
+    map.jumpTo({ center: c, elevation: g0 != null ? g0 : (!sim && fix && fix.alt) || 0, zoom: Math.max(map.getZoom(), 14) });
+    map.setCenterClampedToGround(true);
+    const seq = fitSeq, t0 = Date.now();
+    const go = () => {
+      if (seq !== fitSeq || real.on || !birdOn) return; // something else was started meanwhile
+      if (groundEle(c[0], c[1]) == null && Date.now() - t0 < 8000) { setTimeout(go, 300); return; }
+      birdCam(c, brg);
+    };
+    setTimeout(go, 300);
+  } else birdCam(c, brg);
+  if (!sim && !fix) toast('尚未定位，先以畫面中心鳥瞰。', 4000);
+}
+function birdCam(c, brg) {
   // Camera 800 m above the place (your position or the picked one) and 1 km behind it, looking at the place. The
   // place is shown a third of the way up the screen (BIRD_Y, a share of the screen height from the top), where the
   // finger that picks a place sits too. That is done with the map's padding: aiming at a point beyond the place
@@ -829,8 +849,10 @@ function birdseye(north) {
     new maplibregl.LngLat(c[0], c[1]), ground);
   o.padding = { top: Math.round(map.getContainer().clientHeight * (2 * BIRD_Y - 1)), bottom: 0, left: 0, right: 0 };
   follow = 0; setFollow(0);
+  if (Math.abs((map.transform.elevation || 0) - ground) > 10) { // a height left over from somewhere else, or from before the terrain was there
+    map.setCenterClampedToGround(false); map.jumpTo({ elevation: ground }); map.setCenterClampedToGround(true);
+  }
   map.easeTo({ center: o.center, elevation: o.elevation, zoom: o.zoom, pitch: Math.min(o.pitch, 80), bearing: o.bearing, padding: o.padding, duration: 1200 });
-  if (!sim && !fix) toast('尚未定位，先以畫面中心鳥瞰。', 4000);
 }
 
 /* ---------- picked place: run bird's-eye / real view / see-through from any point on the map ---------- */
@@ -845,7 +867,7 @@ const simMarker = new maplibregl.Marker({ element: simEl, opacityWhenCovered: '1
 function viewPos() { return sim || (fix && fix.p) || null; }
 function renderPick() {
   const b = $('b-pick');
-  b.textContent = sim ? '清除' : '搜尋';
+  b.textContent = sim ? '原位' : '搜尋';
   b.classList.toggle('on', !!sim);
 }
 function setSim(p, name) {
@@ -855,7 +877,7 @@ function setSim(p, name) {
     simMarker.setLngLat(p).addTo(map);
     real.ground = null; real.key = '';
     const e = groundEle(p[0], p[1]);
-    toast(`已選地點${simName ? '「' + simName + '」' : ''} ${p[1].toFixed(5)}°, ${p[0].toFixed(5)}°` + (e != null ? `，地形高度約 ${Math.round(e)} m` : '') + '。按「清除」回到自己的位置。', 5000);
+    toast(`已選地點${simName ? '「' + simName + '」' : ''} ${p[1].toFixed(5)}°, ${p[0].toFixed(5)}°` + (e != null ? `，地形高度約 ${Math.round(e)} m` : '') + '。按「原位」回到自己的位置。', 5000);
   } else {
     simMarker.remove();
     if (real.on) setRealView(false);
@@ -1405,14 +1427,18 @@ const panDone = () => {
 map.on('moveend', panDone);
 $('b-pick').addEventListener('click', () => {
   ensureCompass();
-  if (sim) { setSim(null); toast('已清除選定地點，改回使用你的 GPS 位置。'); }
+  if (sim) { // 原位: back to my own position, in bird's-eye view from the south
+    setSim(null);
+    if (fix) { setBirdTurn(false); birdseye(); toast('已回到你的位置。'); }
+    else toast('已清除選定地點。尚未定位，無法回到你的位置。', 5000);
+  }
   else { openSheet('search'); if (!$('sheet-search').hidden) $('search-q').focus(); }
 });
 /* Place search: summit names from the list kept in the app (works offline), then place names from OpenStreetMap's
    search service when there is a connection. Only asked when the button is pressed, never while typing. */
 let searchSeq = 0;
 function goPlace(p, name) {
-  openSheet(''); setRealView(false); setFollow(0);
+  openSheet(''); setRealView(false); setFollow(0); setBirdTurn(false); // a new place: the next press of 鳥瞰 looks from the south
   setSim(p, name);
   const cam = { center: p, zoom: Math.max(map.getZoom(), 14), bearing: map.getBearing(), pitch: map.getPitch() };
   const seq = ++fitSeq;
