@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v88'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v89'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -790,10 +790,14 @@ function setRealView(on) {
 }
 
 let birdOn = false; // summit names stay on after bird's-eye until the map is flattened or the position button is pressed
-function setBird(on) { birdOn = on; $('b-bird').classList.toggle('on', on); } // the dark button: moving the map picks a place
+function setBird(on) { // the dark button: moving the map picks a place
+  birdOn = on; $('b-bird').classList.toggle('on', on);
+  if (!on && map.getPadding().top) map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 }); // the place back in the middle
+}
 // The first press looks from the south to the north; every further press turns the view an eighth of a circle to
 // the right, around the same place, to look at what lies around it.
 let birdBrg = 0;
+const BIRD_Y = 2 / 3;
 function birdseye(north) {
   birdBrg = birdOn && !real.on && !north ? (birdBrg + 45) % 360 : 0;
   setRealView(false);
@@ -801,15 +805,18 @@ function birdseye(north) {
   if (!is3d) set3d(true, false);
   const c = viewPos() || map.getCenter().toArray();
   const brg = birdBrg;
-  // camera 800 m above you and 1 km behind, looking at a point 500 m ahead of you; at a picked place itself, so that
-  // the finger stays in the middle of the screen
+  // Camera 800 m above the place (your position or the picked one) and 1 km behind it, looking at the place. The
+  // place is shown a third of the way up the screen (BIRD_Y, a share of the screen height from the top), where the
+  // finger that picks a place sits too. That is done with the map's padding: aiming at a point beyond the place
+  // instead put it somewhere else on every slope, the ground there being higher or lower.
   const ground = groundEle(c[0], c[1]) || (!sim && fix && fix.alt) || 0;
-  const camPos = destPoint(c, brg + 180, 1000), target = sim ? c : destPoint(c, brg, 500);
+  const camPos = destPoint(c, brg + 180, 1000);
   const camAlt = Math.max(ground + 800, (groundEle(camPos[0], camPos[1]) || 0) + 400);
   const o = map.calculateCameraOptionsFromTo(new maplibregl.LngLat(camPos[0], camPos[1]), camAlt,
-    new maplibregl.LngLat(target[0], target[1]), terrainEle(target[0], target[1]) || ground);
+    new maplibregl.LngLat(c[0], c[1]), ground);
+  o.padding = { top: Math.round(map.getContainer().clientHeight * (2 * BIRD_Y - 1)), bottom: 0, left: 0, right: 0 };
   follow = 0; setFollow(0);
-  map.easeTo({ center: o.center, elevation: o.elevation, zoom: o.zoom, pitch: Math.min(o.pitch, 80), bearing: o.bearing, duration: 1200 });
+  map.easeTo({ center: o.center, elevation: o.elevation, zoom: o.zoom, pitch: Math.min(o.pitch, 80), bearing: o.bearing, padding: o.padding, duration: 1200 });
   if (!sim && !fix) toast('尚未定位，先以畫面中心鳥瞰。', 4000);
 }
 
@@ -1361,14 +1368,14 @@ function openSheet(name) {
 document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('click', () => openSheet(b.dataset.sheet)));
 document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => openSheet('')));
 map.on('click', () => openSheet(''));
-// In bird's-eye view, moving the map by hand picks a place: a finger stays in the middle of the screen and the
-// ground under it is the picked place. (A third of the way up was tried: the finger then jumped when the view moved.) Real view and bird's-eye then start from there. (Picking by a tap was tried first:
+// In bird's-eye view, moving the map by hand picks a place: a finger stays at one spot of the screen, a third
+// of the way up (BIRD_Y, the same spot where bird's-eye shows the place), and the ground under it is the picked place. Real view and bird's-eye then start from there. (Picking by a tap was tried first:
 // on the phone single taps did not arrive.)
 let panPick = false, panTold = false;
 map.on('move', (e) => {
   if (!birdOn || real.on || !e.originalEvent) return; // only what the user's own fingers do
   const box = map.getContainer();
-  const c = map.unproject([box.clientWidth / 2, box.clientHeight / 2]);
+  const c = map.unproject([box.clientWidth / 2, box.clientHeight * BIRD_Y]);
   sim = [+c.lng.toFixed(6), +c.lat.toFixed(6)];
   simName = ''; simNameEl.textContent = ''; simNameEl.hidden = true;
   simMarker.setLngLat(sim).addTo(map);
