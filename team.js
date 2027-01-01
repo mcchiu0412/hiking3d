@@ -880,6 +880,11 @@ function renderTeam() {
       for (const [v, s] of [['', '選擇隊員']].concat(can.map((m) => [m.id, m.name]))) { const o = document.createElement('option'); o.value = v; o.textContent = s; sel.append(o); }
     }
   }
+  { // who stays at home for this team, by name, for everybody to see
+    const names = (watch ? [team.name + '（我）'] : []).concat(ms.filter((m) => m.watch).map((m) => m.name));
+    $('team-watchers').hidden = !names.length;
+    $('team-watchers').textContent = '留守人：' + names.join('、');
+  }
   for (const m of ms) {
     const stale = now - m.t > TEAM_STALE;
     row(stale ? '#8a8a8a' : m.color, m.name + (m.id === team.leaderId ? '（隊長）' : m.watch ? '（留守）' : ''), teamLine(m).replace(m.name + '：', ''), m.p ? () => {
