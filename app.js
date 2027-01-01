@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v80'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v81'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -777,11 +777,11 @@ function birdseye() {
     new maplibregl.LngLat(target[0], target[1]), terrainEle(target[0], target[1]) || ground);
   follow = 0; setFollow(0);
   map.easeTo({ center: o.center, elevation: o.elevation, zoom: o.zoom, pitch: Math.min(o.pitch, 80), bearing: o.bearing, duration: 1200 });
-  if (!sim && !fix) toast('尚未定位，先以畫面中心鳥瞰。可按「搜尋」指定地點，或按「定位」從目前位置鳥瞰。', 5000);
+  if (!sim && !fix) toast('尚未定位，先以畫面中心鳥瞰。點一下地圖可改從那裡鳥瞰。', 5000);
 }
 
 /* ---------- picked place: run bird's-eye / real view / see-through from any point on the map ---------- */
-let sim = null, picking = false;
+let sim = null;
 const simEl = document.createElement('div');
 simEl.className = 'sim';
 const simNameEl = document.createElement('span');
@@ -792,18 +792,17 @@ const simMarker = new maplibregl.Marker({ element: simEl, opacityWhenCovered: '1
 function viewPos() { return sim || (fix && fix.p) || null; }
 function renderPick() {
   const b = $('b-pick');
-  b.textContent = picking ? '點地圖' : sim ? '清除' : '搜尋';
-  b.classList.toggle('on', picking || !!sim);
-  map.getCanvas().style.cursor = picking ? 'crosshair' : '';
+  b.textContent = sim ? '清除' : '搜尋';
+  b.classList.toggle('on', !!sim);
 }
 function setSim(p, name) {
-  sim = p; picking = false;
+  sim = p;
   simName = (p && name) || ''; simNameEl.textContent = simName; simNameEl.hidden = !simName; peaks.key = '';
   if (p) {
     simMarker.setLngLat(p).addTo(map);
     real.ground = null; real.key = '';
     const e = groundEle(p[0], p[1]);
-    toast(`已選地點${simName ? '「' + simName + '」' : ''} ${p[1].toFixed(5)}°, ${p[0].toFixed(5)}°` + (e != null ? `，地形高度約 ${Math.round(e)} m` : '') + '。可按「鳥瞰」或「實景」。', 5000);
+    toast(`已選地點${simName ? '「' + simName + '」' : ''} ${p[1].toFixed(5)}°, ${p[0].toFixed(5)}°` + (e != null ? `，地形高度約 ${Math.round(e)} m` : '') + '。按「清除」回到自己的位置。', 5000);
   } else {
     simMarker.remove();
     if (real.on) setRealView(false);
@@ -1329,17 +1328,14 @@ function openSheet(name) {
 document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('click', () => openSheet(b.dataset.sheet)));
 document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => openSheet('')));
 map.on('click', (e) => {
-  if (picking) { setSim([+e.lngLat.lng.toFixed(6), +e.lngLat.lat.toFixed(6)]); return; }
-  openSheet('');
+  if (document.querySelector('.sheet:not([hidden])')) { openSheet(''); return; } // a tap beside an open sheet only closes it
+  // In bird's-eye view a tap on the map picks that place: the view moves there, and real view starts from it.
+  if (birdOn && !real.on) { setSim([+e.lngLat.lng.toFixed(6), +e.lngLat.lat.toFixed(6)]); birdseye(); }
 });
 $('b-pick').addEventListener('click', () => {
   ensureCompass();
-  if (picking) { picking = false; renderPick(); }
-  else if (sim) { setSim(null); toast('已清除選定地點，改回使用你的 GPS 位置。'); }
+  if (sim) { setSim(null); toast('已清除選定地點，改回使用你的 GPS 位置。'); }
   else { openSheet('search'); if (!$('sheet-search').hidden) $('search-q').focus(); }
-});
-$('search-pick').addEventListener('click', () => { // back to the map: a place cannot be picked from real view
-  setRealView(false); picking = true; openSheet(''); renderPick(); toast('請在地圖上點一下要選的地點', 4000);
 });
 /* Place search: summit names from the list kept in the app (works offline), then place names from OpenStreetMap's
    search service when there is a connection. Only asked when the button is pressed, never while typing. */
@@ -1422,7 +1418,7 @@ for (const ev of ['input', 'compositionend']) $('search-q').addEventListener(ev,
 $('b-loc').addEventListener('click', () => {
   ensureCompass(); ensureAudio(); startGps();
   setRealView(false); birdOn = false; fitSeq++;
-  if (sim || picking) setSim(null);
+  if (sim) setSim(null);
   setFollow(follow === 1 ? 2 : 1);
   if (!fix) toast('定位中…');
 });
