@@ -233,6 +233,7 @@ async function teamSendInfo(end) {
 function teamRecChanged(cleared) {
   if (!team.on || team.role !== 'lead') return;
   if (cleared) {
+    teamClearTrail(); team.trail = []; team.trailDirty = false; team.trailChunks = 0; store.del('teamTrail');
     team.recId = 0;
     for (const m of team.members.values()) { m.base = []; m.chunks.clear(); m.live = []; m.baseT = 0; }
     renderTeamTrails();
@@ -287,7 +288,9 @@ function teamTick() {
   } else if (now - team.leaderSeen > TEAM_EXPIRE) {
     teamLeave(true, false); toast('隊長已超過兩星期沒有開啟 App，隊伍自動解散。', 8000); return;
   }
-  if (team.role === 'mem' && team.leadRec && fix && fix.acc <= 50) { // my own trail, for the leader, while the leader is recording
+  // My own trail while the leader is recording: a member's for the leader and the contact at home, the leader's for
+  // the contact at home.
+  if ((team.role === 'mem' ? team.leadRec : team.role === 'lead' && rec.on) && fix && fix.acc <= 50) {
     const last = team.trail[team.trail.length - 1];
     if ((!last || dist(last, fix.p) >= 15) && team.trail.length < TEAM_CHUNK * TEAM_CHUNKS_MAX) { team.trail.push([+fix.p[0].toFixed(5), +fix.p[1].toFixed(5), fix.alt != null && isFinite(fix.alt) ? Math.round(fix.alt) : null, Math.round(fix.t / 1000)]); /* lon, lat, m, s */ team.trailDirty = true; }
   }
@@ -485,7 +488,7 @@ async function teamSaveTrails(stamp) {
   for (const m of team.members.values()) {
     const pts = teamTrailOf(m);
     if (pts.length < 2) continue;
-    await addToLibrary({ name: `隊員 ${m.name} ${stamp}`, pts, wpts: [] });
+    await addToLibrary({ name: `${m.id === team.leaderId ? '隊長' : '隊員'} ${m.name} ${stamp}`, pts, wpts: [] });
     k++;
   }
   return k;
@@ -645,7 +648,7 @@ async function teamInvite() {
   $('team-keep').addEventListener('click', async () => {
     const d = new Date(), z = (v) => String(v).padStart(2, '0');
     const k = await teamSaveTrails(`${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`);
-    toast(k ? `已把 ${k} 位隊員的軌跡存入「路線 → 我的路線」，可在那裡匯出。` : '還沒有收到隊員的軌跡。', 6000);
+    toast(k ? `已把 ${k} 人的軌跡存入「路線 → 我的路線」，可在那裡匯出。` : '還沒有收到隊員的軌跡。', 6000);
   });
   $('team-scan').addEventListener('click', () => { ensureAudio(); if (nick()) scanStart(); });
   $('scan-cancel').addEventListener('click', scanStop);
