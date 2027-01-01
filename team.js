@@ -584,7 +584,7 @@ async function scanStart() {
   }, 250);
 }
 async function teamInvite() {
-  const text = `登山導航隊伍「${team.tname}」邀請你加入。打開 App →「隊伍」→ 輸入代碼 ${team.code}`;
+  const text = `「山友同行」隊伍「${team.tname}」邀請你加入。打開 App →「隊伍」→ 輸入代碼 ${team.code}`;
   if (navigator.share) { try { await navigator.share({ text }); return; } catch (e) { if (e.name === 'AbortError') return; } }
   let ok = false;
   try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {

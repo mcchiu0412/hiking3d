@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v72'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v73'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -486,7 +486,7 @@ function startNativeGps() {
   gpsStatus('定位中…');
   watchId = 'native';
   const id = Capacitor.nativeCallback('BackgroundGeolocation', 'addWatcher', {
-    backgroundTitle: '登山導航正在定位', backgroundMessage: '螢幕關閉時仍會持續記錄位置',
+    backgroundTitle: '山友同行正在定位', backgroundMessage: '螢幕關閉時仍會持續記錄位置',
     requestPermissions: true, stale: false, distanceFilter: 0,
   }, (loc, err) => {
     if (err || !loc) { onGpsError({ code: err && err.code === 'NOT_AUTHORIZED' ? 1 : 2, message: (err && err.message) || '' }); return; }
@@ -1192,7 +1192,7 @@ function renderRec(lineChanged) {
 }
 function toGpx(name, pts) {
   const seg = pts.map((p) => `<trkpt lat="${p[1]}" lon="${p[0]}">${p[2] != null ? `<ele>${p[2]}</ele>` : ''}${p[3] != null ? `<time>${new Date(p[3]).toISOString()}</time>` : ''}</trkpt>`).join('\n');
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Hiking3D" xmlns="http://www.topografix.com/GPX/1/1">\n<trk><name>${escXml(name)}</name><trkseg>\n${seg}\n</trkseg></trk>\n</gpx>\n`;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="MontTeam" xmlns="http://www.topografix.com/GPX/1/1">\n<trk><name>${escXml(name)}</name><trkseg>\n${seg}\n</trkseg></trk>\n</gpx>\n`;
 }
 function exportRec() {
   if (rec.pts.length < 2) return;
