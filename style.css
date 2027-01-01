@@ -176,13 +176,13 @@ body.real .maplibregl-ctrl-scale { display: none; } /* a scale bar means nothing
 .mrow span { display: flex; flex-direction: column; min-width: 0; }
 .mrow small { color: #5b6b63; font-size: calc(12.5px * var(--fs)); }
 .mrow.stale b { color: #7a7a7a; }
-.mate { display: flex; flex-direction: column; align-items: center; cursor: pointer; }
+.mate { display: flex; flex-direction: column; align-items: center; cursor: pointer; margin-top: calc(-13px * (var(--fs) - 1)); /* the larger pin stays centred on the position */ }
 .mate .pin {
-  width: 26px; height: 26px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.45), 0 1px 5px rgba(0,0,0,.5);
-  color: #fff; font-size: calc(13px * var(--fs)); font-weight: 700; line-height: 20px; text-align: center;
+  box-sizing: border-box; width: calc(26px * var(--fs)); height: calc(26px * var(--fs)); border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.45), 0 1px 5px rgba(0,0,0,.5);
+  color: #fff; font-size: calc(13px * var(--fs)); font-weight: 700; line-height: calc(26px * var(--fs) - 6px); text-align: center;
 }
 .mate .tag {
-  margin-top: 2px; background: rgba(255,255,255,.92); color: #16241d; border-radius: 8px; padding: 0 6px; font-size: calc(12px * var(--fs)); font-weight: 600;
+  margin-top: 2px; background: rgba(255,255,255,.92); color: #16241d; border-radius: 8px; padding: 0 6px; font-size: calc(16px * var(--fs)); font-weight: 700; /* as large as the summit names */
   white-space: nowrap; box-shadow: 0 1px 3px rgba(0,0,0,.35);
 }
 .mate.stale .tag { color: #6a6a6a; }
