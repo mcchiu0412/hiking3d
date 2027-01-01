@@ -815,7 +815,9 @@ function renderTeam() {
     const all = team.on ? [] : teamList();
     if (!team.on) teamPane(store.get('teamPane', '') || (all.length && all[0].role === 'lead' ? 'lead' : 'mem')); // first time: where the latest team is; most people are members
     for (const [boxId, listId, lead] of [['team-led', 'team-led-list', true], ['team-was', 'team-was-list', false]]) {
-      const part = all.filter((e) => (e.role === 'lead') === lead), box = $(listId);
+      // one line for one name: of teams with the same name only the latest is listed (the list is newest first)
+      const seen = new Set(), box = $(listId);
+      const part = all.filter((e) => (e.role === 'lead') === lead).filter((e) => { const k = (e.tname || '').trim(); if (seen.has(k)) return false; seen.add(k); return true; });
       $(boxId).hidden = !part.length;
       box.textContent = '';
       for (const e of part) {
@@ -982,6 +984,8 @@ async function teamInvite() {
     ensureAudio(); teamNotifyAsk();
     const tname = $('team-tname').value.trim();
     if (!tname) { toast('請先輸入隊名'); $('team-tname').focus(); return; }
+    const same = teamList().find((e) => e.role === 'lead' && (e.tname || '').trim() === tname); // a second team under the same name is the same team
+    if (same) { await teamResume(same); return; }
     const n = nick();
     if (n && await teamJoin(digitCode(), n, { role: 'lead', tname })) { nickDone(); toast('隊伍已建立，你是隊長。隊友加入後，按「追蹤隊員位置」才會開始分享位置。', 8000); }
   });
