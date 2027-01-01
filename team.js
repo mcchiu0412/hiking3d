@@ -362,6 +362,7 @@ async function teamReceive(topic, bytes) {
     if (wasFresh) toast(`已加入隊伍「${team.tname}」。` + (trk ? '隊長正在追蹤隊員位置，你的位置會分享給隊友。' : '隊長開始追蹤後，才會分享你的位置。'), 8000);
     else if (turned) {
       alarm();
+      teamNotify(team.tname || '隊伍', trk ? '隊長已開始追蹤隊員位置' : '隊長已停止追蹤，不再分享位置');
       toast(trk ? (team.role === 'watch' ? '隊長已開始追蹤隊員位置。' : '隊長已開始追蹤隊員位置，你的位置現在會分享給隊友。') : '隊長已停止追蹤，不再分享位置。', 10000);
     }
     if (turned) { team.lastSent = 0; teamSend(true); } // at once: the position goes out, or is taken back
@@ -457,7 +458,22 @@ function teamChatReceive(id, msg) {
   }
   if (!added) return;
   teamChatKeep();
-  if (fresh) { teamDing(); toast(`${fresh.n}：${fresh.s}`, 8000); }
+  if (fresh) { teamDing(); toast(`${fresh.n}：${fresh.s}`, 8000); teamNotify(`${fresh.n}（${team.tname || '隊伍'}）`, fresh.s); }
+}
+// A notification of the phone itself, for when the screen is off or another app is in front. Only the Android app
+// has it (LocalNotifications plugin), and only while the app is still running in the background.
+const NATIVE_NOTE = !!(window.Capacitor && typeof Capacitor.nativePromise === 'function' &&
+  (Capacitor.PluginHeaders || []).some((h) => h.name === 'LocalNotifications'));
+let teamNoteId = Date.now() % 1000000;
+function teamNotify(title, body) {
+  if (!NATIVE_NOTE || document.visibilityState === 'visible') return;
+  try {
+    Capacitor.nativePromise('LocalNotifications', 'schedule', { notifications: [{ id: ++teamNoteId, title, body }] }).catch(() => {});
+  } catch (e) { /* the toast and the sound remain */ }
+}
+function teamNotifyAsk() { // Android 13 and later ask the user once
+  if (!NATIVE_NOTE) return;
+  try { Capacitor.nativePromise('LocalNotifications', 'requestPermissions', {}).catch(() => {}); } catch (e) { /* ignore */ }
 }
 function teamDing() {
   if (navigator.vibrate) navigator.vibrate(150);
@@ -719,14 +735,14 @@ async function teamInvite() {
     if (team.on) { teamSave(); teamSend(true); renderTeam(); }
   });
   $('team-create').addEventListener('click', async () => {
-    ensureAudio();
+    ensureAudio(); teamNotifyAsk();
     const tname = $('team-tname').value.trim();
     if (!tname) { toast('請先輸入隊名'); $('team-tname').focus(); return; }
     const n = nick();
     if (n && await teamJoin(digitCode(), n, { role: 'lead', tname })) { nickDone(); toast('隊伍已建立，你是隊長。隊友加入後，按「追蹤隊員位置」才會開始分享位置。', 8000); }
   });
   $('team-join').addEventListener('click', async () => {
-    ensureAudio();
+    ensureAudio(); teamNotifyAsk();
     if (!/^\d{6}$/.test($('team-code').value)) { toast('隊伍代碼是 6 個數字'); return; }
     const n = nick();
     if (n && await teamJoin($('team-code').value, n, { role: $('team-watch').checked ? 'watch' : 'mem', fresh: true })) { nickDone(); toast('正在加入隊伍…', 3000); }
