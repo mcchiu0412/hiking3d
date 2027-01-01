@@ -139,10 +139,10 @@ body.real .maplibregl-ctrl-scale { display: none; } /* a scale bar means nothing
 
 /* hover view: height lever on the left edge */
 #hover-box {
-  position: absolute; z-index: 4; left: calc(env(safe-area-inset-left) + 8px); top: 50%; transform: translateY(-50%);
-  width: 72px; display: flex; flex-direction: column; align-items: center; gap: 4px;
-  background: rgba(255,255,255,.92); border-radius: 16px; padding: 8px 0; box-shadow: 0 1px 6px rgba(0,0,0,.35);
-  color: #1f6f54; text-align: center; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  /* no frame and no background: only the lever and the height it stands at, so the view stays open */
+  position: absolute; z-index: 4; left: calc(env(safe-area-inset-left) + 4px); top: calc(16px + 30px * var(--fs)); /* under the version tag */
+  width: 52px; display: flex; flex-direction: column; align-items: center; gap: 0;
+  color: #0f3d2e; text-align: center; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
 }
 #hover-box[hidden] { display: none; }
 #real-zoom {
@@ -151,18 +151,18 @@ body.real .maplibregl-ctrl-scale { display: none; } /* a scale bar means nothing
   font-size: calc(15px * var(--fs)); font-weight: 600; white-space: nowrap;
 }
 #real-zoom[hidden] { display: none; }
-#hover-box small { font-size: calc(11px * var(--fs)); color: #55655d; }
-#hover-box b { font-size: calc(15px * var(--fs)); white-space: nowrap; }
-#hover-box button {
+#hover-box small, #hover-box button { display: none; }
+#hover-box b { font-size: calc(13px * var(--fs)); white-space: nowrap; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff, 0 0 2px #fff; }
+#hover-box .unused {
   width: 56px; height: 44px; border: 0; border-radius: 12px; background: #e3efe9; color: #1f6f54; font-size: calc(18px * var(--fs)); touch-action: none;
 }
 #hover-box button:active { background: #1f6f54; color: #fff; }
-#hover-track { position: relative; width: 72px; height: min(300px, 34vh); touch-action: none; cursor: ns-resize; }
-#hover-track .rail { position: absolute; left: 50%; top: 16px; bottom: 16px; width: 10px; margin-left: -5px; border-radius: 5px; background: #cfd8d2; overflow: hidden; }
+#hover-track { position: relative; width: 52px; height: min(210px, 25vh); touch-action: none; cursor: ns-resize; }
+#hover-track .rail { position: absolute; left: 50%; top: 16px; bottom: 16px; width: 8px; margin-left: -4px; border-radius: 4px; background: rgba(255,255,255,.85); box-shadow: 0 0 0 1px rgba(0,0,0,.35); overflow: hidden; }
 #hover-fill { position: absolute; left: 0; right: 0; bottom: 0; background: #1f6f54; }
 #hover-track > #hover-thumb {
-  position: absolute; left: 50%; width: 36px; height: 36px; margin: 0 0 -18px -18px; border-radius: 50%;
-  background: #1f6f54; border: 4px solid #fff; box-shadow: 0 1px 5px rgba(0,0,0,.5); pointer-events: none;
+  position: absolute; left: 50%; width: 28px; height: 28px; margin: 0 0 -14px -14px; border-radius: 50%;
+  background: #1f6f54; border: 3px solid #fff; box-shadow: 0 1px 5px rgba(0,0,0,.5); pointer-events: none;
 }
 /* team: position sharing */
 #tabs button { font-size: calc(14px * var(--fs)); padding: 0 2px; white-space: nowrap; }
@@ -258,9 +258,7 @@ body.real .maplibregl-ctrl-scale { display: none; } /* a scale bar means nothing
   #side { top: 8px; right: 58px; gap: 6px; }
   #side button { width: 44px; height: 44px; }
   .sheet { max-height: 94%; }
-  #hover-box { gap: 2px; padding: 4px 0; }
-  #hover-box button { height: 34px; }
-  #hover-track { height: max(70px, calc(100dvh - 170px)); }
+  #hover-track { height: max(70px, min(210px, calc(100dvh - 150px))); }
 }
 
 /* team: the leader's QR code, and the camera view that reads it */

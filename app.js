@@ -3,7 +3,7 @@
 
 // Shown on the map. major.minor.patch: 0.x while the app is still being tested; minor goes up with a new feature
 // (patch back to 0), patch with a correction only. Raise it with every release, together with the three ?v= in index.html.
-const APP_VERSION = 'v0.20.4';
+const APP_VERSION = 'v0.20.5';
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -396,7 +396,7 @@ function drawPeaks(ctx, m, W, H, cam, flat) {
     if (flat && p.kind === 3 && p.name === '水源') { boxes.push([s[0], s[1] - 38, 20, s, p, true]); continue; }
     ctx.font = '700 ' + 16 * K + 'px ' + F;
     const w = Math.max(ctx.measureText(p.name).width, 70 * K) + 10;
-    const xMin = w / 2 + (real.on ? 92 : 4), xMax = W - w / 2 - 74; // keep clear of the height lever and the buttons
+    const xMin = w / 2 + (real.on ? 56 : 4), xMax = W - w / 2 - 74; // keep clear of the height lever and the buttons
     const x0 = Math.max(xMin, Math.min(xMax, s[0]));
     const free = (x, top) => !boxes.some((b) => Math.abs(b[0] - x) < (b[2] + w) / 2 + 4 && Math.abs(b[1] - top) < LH);
     let x = x0, top = Math.max(4, s[1] - 24 - LH), found = false;
