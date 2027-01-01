@@ -3,7 +3,7 @@
 
 // Shown on the map. major.minor.patch: 0.x while the app is still being tested; minor goes up with a new feature
 // (patch back to 0), patch with a correction only. Raise it with every release, together with the three ?v= in index.html.
-const APP_VERSION = 'v0.17.4';
+const APP_VERSION = 'v0.18.0';
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -930,7 +930,7 @@ function parseGpx(text) {
   return {
     name: nameN ? nameN.textContent.trim() : '',
     pts: trk.map((p) => [+p.lon.toFixed(6), +p.lat.toFixed(6), p.ele == null ? null : +p.ele.toFixed(1)].concat(p.t == null ? [] : [p.t])), // the time, when the file has it: photos are placed by it
-    wpts: read('wpt').slice(0, 200).map((p) => [+p.lon.toFixed(6), +p.lat.toFixed(6), p.name]),
+    wpts: read('wpt').slice(0, 200).map((p) => [+p.lon.toFixed(6), +p.lat.toFixed(6), p.name, p.ele, p.t]), // [lon, lat, name, height, time]
   };
 }
 /* GPX library, kept on the device in IndexedDB */
@@ -1022,7 +1022,7 @@ function renderRouteList() {
     const exp = document.createElement('button');
     const hasPh = !!(r.photos && r.photos.length);
     exp.type = 'button'; exp.className = 'exp'; exp.textContent = hasPh ? 'GPX' : '匯出';
-    exp.addEventListener('click', () => exportTrack(r.name, r.pts));
+    exp.addEventListener('click', () => exportTrack(r.name, r.pts, r.wpts));
     const kmz = document.createElement('button');
     kmz.type = 'button'; kmz.className = 'exp'; kmz.textContent = 'KMZ'; kmz.hidden = !hasPh;
     kmz.addEventListener('click', () => exportKmz(r.name, r.pts, r.photos, r.wpts));
@@ -1044,6 +1044,19 @@ function renderRouteList() {
   }
 }
 
+function wptMark(w, onTap) {
+  const el = document.createElement('div');
+  el.className = 'wpt'; el.textContent = w[2] || '•';
+  if (onTap) { el.style.cursor = 'pointer'; el.addEventListener('click', (e) => { e.stopPropagation(); onTap(); }); }
+  return new maplibregl.Marker({ element: el, anchor: 'bottom', opacityWhenCovered: '1' }).setLngLat([w[0], w[1]]).addTo(map);
+}
+function renderRouteWpts() {
+  wptMarkers.forEach((m) => m.remove()); wptMarkers = [];
+  if (!route) return;
+  const saved = !!(route.id && library.some((r) => r.id === route.id));
+  route.wpts.forEach((w, i) => wptMarkers.push(wptMark(w, saved ? () => openMark({ owner: 'route', i }) : null)));
+  renderRecWpts();
+}
 function setRoute(data) {
   clearRoute(false);
   const pts = data.pts, n = pts.length;
@@ -1054,11 +1067,7 @@ function setRoute(data) {
     hasEle: pts.filter((p) => p[2] != null).length > n / 2, last: null, done: 0, wpts: data.wpts || [], photos: data.photos || [],
   };
   map.getSource('route').setData(lineFeature(pts));
-  for (const w of route.wpts) {
-    const el = document.createElement('div');
-    el.className = 'wpt'; el.textContent = w[2] || '•';
-    wptMarkers.push(new maplibregl.Marker({ element: el, anchor: 'bottom', opacityWhenCovered: '1' }).setLngLat([w[0], w[1]]).addTo(map));
-  }
+  renderRouteWpts();
   for (const id of ['route-fit', 'route-rev', 'route-clear', 'dl-route', 'nav-toggle']) $(id).disabled = false;
   $('route-photo').disabled = !(route.id && pts.some((p) => p[3] != null)); // photos are placed by time
   renderNav();
@@ -1102,7 +1111,7 @@ function clearRoute(forget) {
   if (forget) { navOn = false; store.set('navOn', false); }
   if (map.getSource('route')) map.getSource('route').setData(EMPTY);
   wptMarkers.forEach((m) => m.remove()); wptMarkers = [];
-  renderPhotoMarks();
+  renderPhotoMarks(); renderRecWpts();
   if (forget) store.del('routeId');
   for (const id of ['route-fit', 'route-rev', 'route-clear', 'dl-route', 'nav-toggle', 'route-photo']) $(id).disabled = true;
   renderNav();
@@ -1240,6 +1249,7 @@ function drawProfile() {
 /* ---------- track recording ---------- */
 let rec = store.get('rec', { on: false, pts: [], dist: 0, photos: [] }); // pts: [lon,lat,ele,timeMs]; photos: [{ id, lon, lat, ele, t, note }]
 if (!rec.photos) rec.photos = [];
+if (!rec.wpts) rec.wpts = []; // marks set while recording: [lon, lat, name, height, time]
 let unsaved = 0, wakeLock = null;
 
 // The screen is kept on while navigating: the map is being read. Inside the app recording and team sharing go on with
@@ -1304,11 +1314,12 @@ function renderRec(lineChanged) {
   $('r-asc').textContent = n ? Math.round(cumAscent(rec.pts, 10)[n - 1]) : 0;
   $('rec-toggle').textContent = rec.on ? '暫停記錄' : (n ? '繼續記錄' : '開始記錄');
   const np = rec.photos.length;
-  $('rec-export').disabled = n < 2; $('rec-save').disabled = n < 2; $('rec-clear').disabled = n === 0 && !np;
+  $('rec-export').disabled = n < 2; $('rec-save').disabled = n < 2; $('rec-clear').disabled = n === 0 && !np && !rec.wpts.length;
   $('rec-kmz').hidden = !np; $('rec-kmz').textContent = `匯出 KMZ（含 ${np} 張照片）`;
   const bp = $('b-photo');
   if (bp.hidden && rec.on) { bp.classList.remove('hint'); void bp.offsetWidth; bp.classList.add('hint'); } // it has just appeared: a few pulses draw the eye to it
   bp.hidden = !rec.on; // photos belong to a recording: the button is there only while one runs
+  $('b-mark').hidden = !rec.on;
   $('tab-rec').classList.toggle('live', rec.on);
   $('tab-rec').textContent = rec.on ? '● 記錄中' : '記錄';
   if (lineChanged && map.getSource('rec')) {
@@ -1318,9 +1329,10 @@ function renderRec(lineChanged) {
     $('r-gaps').textContent = n < 2 ? '' : (parts.gaps ? `定位中斷 ${parts.gaps} 次，最長 ${s >= 120 ? Math.round(s / 60) + ' 分鐘' : s + ' 秒'}（地圖上以虛線表示）` : '定位沒有中斷');
   }
 }
-function toGpx(name, pts) {
+function toGpx(name, pts, wpts) {
+  const wp = (wpts || []).map((w) => `<wpt lat="${w[1]}" lon="${w[0]}">${w[3] != null ? `<ele>${w[3]}</ele>` : ''}${w[4] != null ? `<time>${new Date(w[4]).toISOString()}</time>` : ''}<name>${escXml(w[2] || '')}</name></wpt>\n`).join('');
   const seg = pts.map((p) => `<trkpt lat="${p[1]}" lon="${p[0]}">${p[2] != null ? `<ele>${p[2]}</ele>` : ''}${p[3] != null ? `<time>${new Date(p[3]).toISOString()}</time>` : ''}</trkpt>`).join('\n');
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="MontTeam" xmlns="http://www.topografix.com/GPX/1/1">\n<trk><name>${escXml(name)}</name><trkseg>\n${seg}\n</trkseg></trk>\n</gpx>\n`;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="MontTeam" xmlns="http://www.topografix.com/GPX/1/1">\n${wp}<trk><name>${escXml(name)}</name><trkseg>\n${seg}\n</trkseg></trk>\n</gpx>\n`;
 }
 function recName() {
   const d = new Date(rec.pts.length ? rec.pts[0][3] : (rec.photos[0] ? rec.photos[0].t : Date.now()));
@@ -1328,18 +1340,18 @@ function recName() {
 }
 function exportRec() {
   if (rec.pts.length < 2) return;
-  return exportTrack(recName(), rec.pts);
+  return exportTrack(recName(), rec.pts, rec.wpts);
 }
 // The Android app hands the GPX file to the system's share sheet (LINE, mail, Drive, ...) through two native plugins.
 const NATIVE_SHARE = !!(window.Capacitor && typeof Capacitor.nativePromise === 'function' &&
   ['Filesystem', 'Share'].every((n) => (Capacitor.PluginHeaders || []).some((h) => h.name === n)));
 // pts: [lon, lat, ele or null, time ms (absent for a route from a file)]
-async function exportTrack(name, pts) {
+async function exportTrack(name, pts, wpts) {
   if (pts.length < 2) return;
-  const file = new File([toGpx(name, pts)], name.replace(/[\\/:*?"<>|]/g, '-') + '.gpx', { type: 'application/gpx+xml' });
+  const file = new File([toGpx(name, pts, wpts)], name.replace(/[\\/:*?"<>|]/g, '-') + '.gpx', { type: 'application/gpx+xml' });
   if (NATIVE_SHARE) {
     try {
-      const w = await Capacitor.nativePromise('Filesystem', 'writeFile', { path: file.name, data: toGpx(name, pts), directory: 'CACHE', encoding: 'utf8' });
+      const w = await Capacitor.nativePromise('Filesystem', 'writeFile', { path: file.name, data: toGpx(name, pts, wpts), directory: 'CACHE', encoding: 'utf8' });
       await Capacitor.nativePromise('Share', 'share', { title: name, files: [w.uri] });
       return;
     } catch (e) {
@@ -1367,7 +1379,7 @@ async function exportTrack(name, pts) {
         if (i % 8 === 7) out.push('\n');
       });
       text = out.join('');
-    } else text = toGpx(name, pts);
+    } else text = toGpx(name, pts, wpts);
     let ok = false;
     try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {
       const ta = document.createElement('textarea');
@@ -1783,7 +1795,81 @@ async function exportKmz(name, pts, photos, wpts) {
   } catch (e) { toast('KMZ 匯出失敗：' + ((e && e.message) || e), 8000); }
   finally { kmzBusy = false; }
 }
-$('rec-kmz').addEventListener('click', () => exportKmz(recName(), rec.pts, rec.photos, []));
+$('rec-kmz').addEventListener('click', () => exportKmz(recName(), rec.pts, rec.photos, rec.wpts));
+
+/* ---------- marks set while recording ----------
+   A press on 標記 puts a named mark at the place where one stands: a name is picked from a few usual ones or typed.
+   A tap on a mark renames or removes it, also later on the saved track. They are the waypoints of the GPX file. */
+const MARK_NAMES = ['水源', '岔路', '營地', '休息點', '危險路段', '展望點'];
+let recWptMarks = [], markCtx = null; // markCtx: { add: [lon, lat, height, time] } or { owner: 'rec' | 'route', i }
+function renderRecWpts() {
+  recWptMarks.forEach((m) => m.remove()); recWptMarks = [];
+  rec.wpts.forEach((w, i) => {
+    if (route && route.wpts.some((x) => x[0] === w[0] && x[1] === w[1] && x[4] === w[4])) return; // the saved track of this recording shows it already
+    recWptMarks.push(wptMark(w, () => openMark({ owner: 'rec', i })));
+  });
+}
+function markList(owner) {
+  if (owner === 'rec') return rec.wpts;
+  const item = route && library.find((r) => r.id === route.id);
+  return item ? (item.wpts || (item.wpts = [])) : null;
+}
+async function markChanged(owner) {
+  if (owner === 'rec') { saveRec(); renderRec(false); renderRecWpts(); return; }
+  const item = route && library.find((r) => r.id === route.id);
+  if (!item) return;
+  route.wpts = item.wpts; renderRouteWpts(); // shown at once, stored after
+  try { await lib.put(item); } catch (e) { /* stays in memory */ }
+}
+function openMark(ctx) {
+  const list = ctx.add ? null : markList(ctx.owner);
+  if (!ctx.add && (!list || !list[ctx.i])) return;
+  markCtx = ctx;
+  $('mark-title').textContent = ctx.add ? '這裡是什麼？' : '修改標記';
+  $('mark-name').value = ctx.add ? '' : (list[ctx.i][2] || '');
+  $('mark-del').hidden = !!ctx.add;
+  $('mark').hidden = false;
+}
+async function markSave(name) {
+  const ctx = markCtx;
+  $('mark').hidden = true; markCtx = null;
+  if (!ctx) return;
+  name = String(name || '').trim().slice(0, 30);
+  if (ctx.add) {
+    const a = ctx.add, d = new Date(a[3]);
+    if (!name) name = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; // no name given: the time
+    rec.wpts.push([a[0], a[1], name, a[2], a[3]]);
+    await markChanged('rec');
+    toast('已標記：' + name);
+    return;
+  }
+  const list = markList(ctx.owner);
+  if (!list || !list[ctx.i] || !name) return;
+  list[ctx.i][2] = name;
+  await markChanged(ctx.owner);
+}
+for (const n of MARK_NAMES) {
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'btn'; b.textContent = n;
+  b.addEventListener('click', () => markSave(n)); // one tap, no typing
+  $('mark-chips').appendChild(b);
+}
+$('mark-ok').addEventListener('click', () => markSave($('mark-name').value));
+$('mark-cancel').addEventListener('click', () => { $('mark').hidden = true; markCtx = null; });
+$('mark-del').addEventListener('click', async () => {
+  const ctx = markCtx;
+  $('mark').hidden = true; markCtx = null;
+  const list = ctx && !ctx.add ? markList(ctx.owner) : null;
+  if (!list || !list[ctx.i]) return;
+  list.splice(ctx.i, 1);
+  await markChanged(ctx.owner);
+});
+$('b-mark').addEventListener('click', () => {
+  const last = rec.pts[rec.pts.length - 1];
+  const p = fix ? [fix.p[0], fix.p[1], fix.alt] : last;
+  if (!p) { toast('還沒有定位，請稍候再標記。'); return; }
+  openMark({ add: [+p[0].toFixed(6), +p[1].toFixed(6), p[2] == null ? null : +p[2].toFixed(1), Date.now()] }); // the place of the press, not of the answer
+});
 
 /* ---------- replay of a saved track ----------
    The view flies along the track in 3D, behind a dot that runs it from start to end. At every photo of the track the
@@ -2219,12 +2305,12 @@ $('nav-toggle').addEventListener('click', () => {
 let savedSig = '';
 async function saveTrails(auto) {
   const z = (v) => String(v).padStart(2, '0');
-  const sig = (rec.pts.length ? rec.pts[0][3] : 0) + ':' + rec.pts.length + 'p' + rec.photos.length + '/' + (typeof teamTrailSig === 'function' ? teamTrailSig() : '');
+  const sig = (rec.pts.length ? rec.pts[0][3] : 0) + ':' + rec.pts.length + 'p' + rec.photos.length + 'w' + rec.wpts.length + '/' + (typeof teamTrailSig === 'function' ? teamTrailSig() : '');
   if (auto && sig === savedSig) return [0, 0];
   const own = rec.pts.length >= 2 ? 1 : 0;
   const d = new Date(own ? rec.pts[0][3] : Date.now());
   const stamp = `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`;
-  if (own) await addToLibrary({ name: '我的軌跡 ' + stamp, pts: rec.pts.map((p) => [p[0], p[1], p[2], p[3]]), wpts: [], photos: rec.photos.map((x) => Object.assign({}, x)) }); // with the times: they go into the GPX file
+  if (own) await addToLibrary({ name: '我的軌跡 ' + stamp, pts: rec.pts.map((p) => [p[0], p[1], p[2], p[3]]), wpts: rec.wpts.map((w) => w.slice()), photos: rec.photos.map((x) => Object.assign({}, x)) }); // with the times: they go into the GPX file
   const k = typeof teamSaveTrails === 'function' ? await teamSaveTrails(stamp) : 0; // the leader keeps the members' trails too
   savedSig = sig;
   return [own, k];
@@ -2262,7 +2348,7 @@ $('rec-clear').addEventListener('click', () => {
 });
 // The recording is over and empty again; in a team, the members' trails of it with it.
 function endRec() {
-  rec = { on: false, pts: [], dist: 0, photos: [] }; setWake(); saveRec(); renderRec(true);
+  rec = { on: false, pts: [], dist: 0, photos: [], wpts: [] }; setWake(); saveRec(); renderRec(true); renderRecWpts();
   renderPhotoMarks(); photoSweep(); // pictures of a recording that was not saved go with it
   if (typeof teamRecChanged === 'function') teamRecChanged(true);
 }
@@ -2343,7 +2429,7 @@ map.on('load', () => {
     if (r && navOn) { startGps(); setFollow(1); setWake(); } // navigation was running when the page was closed
     else if (navOn) { navOn = false; store.set('navOn', false); }
   })();
-  renderRec(true); renderPhotoMarks();
+  renderRec(true); renderPhotoMarks(); renderRecWpts();
   if (rec.on) { startGps(); setFollow(1); setWake(); }
   else { startGps(); setFollow(1); } // ask for the position straight away: the app opens in bird's-eye view of where you stand
   window._ready = true;

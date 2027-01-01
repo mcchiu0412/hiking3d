@@ -267,6 +267,14 @@ body.real .maplibregl-ctrl-scale { display: none; } /* a scale bar means nothing
 #photo-note { font: inherit; font-size: calc(16px * var(--fs)); padding: 9px 10px; border: 0; border-radius: 10px; }
 .photo-btns { display: flex; gap: 8px; }
 .photo-btns .btn { flex: 1; }
+/* naming a mark */
+#mark { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,.45); display: flex; align-items: flex-end; }
+#mark[hidden] { display: none; }
+#mark-card { flex: 1; background: #fff; border-radius: 18px 18px 0 0; padding: 14px 12px calc(14px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 10px; }
+#mark-title { font-size: calc(16px * var(--fs)); }
+#mark-chips { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+#mark-chips .btn { padding: 12px 4px; white-space: nowrap; }
+#mark-name { font: inherit; font-size: calc(16px * var(--fs)); padding: 9px 10px; border: 1px solid #b9c6bf; border-radius: 10px; }
 /* replay of a track */
 .rpdot { width: calc(20px * var(--fs)); height: calc(20px * var(--fs)); border-radius: 50%; background: #ff6d00; border: 3px solid #fff; box-shadow: 0 0 0 2px #111, 0 1px 6px rgba(0,0,0,.6); }
 #replay {
