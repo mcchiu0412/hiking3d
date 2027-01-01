@@ -1,7 +1,9 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v99'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+// Shown on the map. major.minor.patch: 0.x while the app is still being tested; minor goes up with a new feature
+// (patch back to 0), patch with a correction only. Raise it with every release, together with the three ?v= in index.html.
+const APP_VERSION = 'v0.9.0';
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
