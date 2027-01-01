@@ -3,7 +3,7 @@
 
 // Shown on the map. major.minor.patch: 0.x while the app is still being tested; minor goes up with a new feature
 // (patch back to 0), patch with a correction only. Raise it with every release, together with the three ?v= in index.html.
-const APP_VERSION = 'v0.11.0';
+const APP_VERSION = 'v0.12.0';
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -1587,7 +1587,7 @@ $('nav-toggle').addEventListener('click', () => {
 let savedSig = '';
 async function saveTrails(auto) {
   const z = (v) => String(v).padStart(2, '0');
-  const sig = rec.pts.length + '/' + (typeof teamTrailSig === 'function' ? teamTrailSig() : '');
+  const sig = (rec.pts.length ? rec.pts[0][3] : 0) + ':' + rec.pts.length + '/' + (typeof teamTrailSig === 'function' ? teamTrailSig() : '');
   if (auto && sig === savedSig) return [0, 0];
   const own = rec.pts.length >= 2 ? 1 : 0;
   const d = new Date(own ? rec.pts[0][3] : Date.now());
@@ -1626,9 +1626,13 @@ $('rec-toggle').addEventListener('click', () => {
 $('rec-export').addEventListener('click', exportRec);
 $('rec-clear').addEventListener('click', () => {
   if (!confirm('清除已記錄的軌跡？尚未匯出的資料會消失。')) return;
+  endRec();
+});
+// The recording is over and empty again; in a team, the members' trails of it with it.
+function endRec() {
   rec = { on: false, pts: [], dist: 0 }; setWake(); saveRec(); renderRec(true);
   if (typeof teamRecChanged === 'function') teamRecChanged(true);
-});
+}
 
 $('dl-view').addEventListener('click', () => { const b = map.getBounds(); download({ w: b.getWest(), e: b.getEast(), s: b.getSouth(), n: b.getNorth() }); });
 $('dl-route').addEventListener('click', () => { if (route) download(routeBounds(0.01)); });

@@ -343,15 +343,21 @@ async function teamSend(force) {
   }
 }
 // Following the team ends: by the leader's button, or by itself at the time the leader chose.
-function teamTrackEnd(auto) {
-  team.track = false; team.until = 0; teamSave();
+// One stretch of following the team is one set of files: when it ends, the leader's trail and the members' go into
+// the route list and the recording is over, so that the next day of a trip starts a new one.
+async function teamTrackEnd(auto) {
+  team.track = false; team.until = 0; teamSave(); // first: the tick must not come here a second time while the files are written
+  let kept = 0, ok = true;
+  if (team.role !== 'mem') { try { const r = await saveTrails(true); kept = r[0] + r[1]; } catch (e) { ok = false; } }
+  if (!team.on) return;
   for (const m of team.members.values()) { m.p = null; if (m.marker) { m.marker.remove(); m.marker = null; } } // the positions on this phone go too
   team.lastSent = 0;
-  if (team.role === 'lead') teamSendInfo(false);
+  if (team.role === 'lead') { if (ok) endRec(); else teamSendInfo(false); } // endRec tells the team too; a recording that could not be saved stays
   teamSend(true);
   renderTeam(); renderTeamTrails();
   if (auto) { alarm(); teamNotify(team.tname || '隊伍', '追蹤時間到，已停止分享位置'); }
-  toast(auto ? '追蹤時間到，已自動停止，不再分享位置。' : '已停止追蹤，不再分享位置。你自己的軌跡記錄仍在進行。', auto ? 10000 : 7000);
+  const files = kept ? `${kept} 條軌跡已存入「路線 → 我的路線」。` : '';
+  toast((auto ? '追蹤時間到，已自動停止，不再分享位置。' : '已停止追蹤，不再分享位置。') + (ok ? files : '軌跡無法存檔，記錄仍保留在「記錄」頁。'), 10000);
 }
 function teamTick() {
   if (!team.on) return;
@@ -459,8 +465,13 @@ async function teamReceive(topic, bytes) {
     if (now - msg.t > TEAM_EXPIRE) { await teamLeave(true, false); toast('隊長已超過三個月沒有開啟 App，隊伍自動解散。', 8000); return; }
     if (team.out.includes(team.id)) { await teamLeave(true, false); toast('你已被隊長移出隊伍。', 8000); return; }
     team.leaderSeen = msg.t; teamSave();
+    // the contact at home keeps the trails received when the leader stops following the team, before they are cleared
+    if (team.role === 'watch' && team.track && !(msg.trk && !(+msg.tu && now >= +msg.tu))) { try { await saveTrails(true); } catch (e) { /* nothing to keep */ } }
     const rs = +msg.rs || 0;
-    if (rs !== team.recId) { teamClearTrail(); team.recId = rs; team.trail = []; team.trailDirty = false; team.trailChunks = 0; store.del('teamTrail'); } // a new recording starts a new trail
+    if (rs !== team.recId) { // a new recording starts a new trail
+      teamClearTrail(); team.recId = rs; team.trail = []; team.trailDirty = false; team.trailChunks = 0; store.del('teamTrail');
+      for (const o of team.members.values()) { o.base = []; if (o.chunks) o.chunks.clear(); o.live = []; o.baseT = 0; }
+    }
     team.leadRec = !!msg.rec; team.leadAway = !!msg.aw;
     team.until = +msg.tu || 0;
     const trk = !!msg.trk && !(team.until && now >= team.until), turned = trk !== team.track; // past its time: over, even if the leader's phone could not say so
@@ -688,7 +699,7 @@ function teamShowTrail(m) {
 }
 // With the leader's own recording, the members' trails go into the route list as well.
 function teamTrailSig() { // changes whenever a trail has grown
-  return team.on ? [...team.members.values()].map((m) => m.id + ':' + teamTrailOf(m).length).join() : '';
+  return team.on ? team.recId + ';' + [...team.members.values()].map((m) => m.id + ':' + teamTrailOf(m).length).join() : ''; // recId: two days can have trails of the same length
 }
 async function teamSaveTrails(stamp) {
   if (!team.on || team.role === 'mem') return 0;
@@ -892,7 +903,8 @@ async function teamInvite() {
   $('team-invite').addEventListener('click', teamInvite);
   $('team-track').addEventListener('click', () => {
     if (team.role !== 'lead') return;
-    if (!team.track && !confirm('開始追蹤隊員位置？所有隊員會收到通知，之後彼此看得到位置，並開始記錄軌跡。')) return;
+    if (!team.track && !confirm('開始追蹤隊員位置？所有隊員會收到通知，之後彼此看得到位置，並開始記錄軌跡。') ) return;
+    if (team.track && !confirm('停止追蹤？你和隊員的軌跡會存入「我的路線」，這一段記錄到此結束。')) return;
     if (team.track) { teamTrackEnd(false); return; }
     const hours = +$('team-hours').value || 0;
     team.track = true; team.until = hours ? Date.now() + hours * 3600000 : 0; teamSave();
