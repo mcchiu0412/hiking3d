@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v85'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v86'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -757,16 +757,20 @@ function setRealView(on) {
 
 let birdOn = false; // summit names stay on after bird's-eye until the map is flattened or the position button is pressed
 function setBird(on) { birdOn = on; $('b-bird').classList.toggle('on', on); } // the dark button: moving the map picks a place
-// Looks from the south to the north.
+// The first press looks from the south to the north; every further press turns the view an eighth of a circle to
+// the right, around the same place, to look at what lies around it.
+let birdBrg = 0;
 function birdseye() {
+  birdBrg = birdOn && !real.on ? (birdBrg + 45) % 360 : 0;
   setRealView(false);
   setBird(true); fitSeq++; // cancels a pending re-framing
   if (!is3d) set3d(true, false);
   const c = viewPos() || map.getCenter().toArray();
-  const brg = 0;
-  // camera 800 m above you and 1 km behind, looking at a point 500 m ahead of you
+  const brg = birdBrg;
+  // camera 800 m above you and 1 km behind, looking at a point 500 m ahead of you; at a picked place itself, so that
+  // the finger stays in the middle of the screen
   const ground = groundEle(c[0], c[1]) || (!sim && fix && fix.alt) || 0;
-  const camPos = destPoint(c, brg + 180, 1000), target = destPoint(c, brg, 500);
+  const camPos = destPoint(c, brg + 180, 1000), target = sim ? c : destPoint(c, brg, 500);
   const camAlt = Math.max(ground + 800, (groundEle(camPos[0], camPos[1]) || 0) + 400);
   const o = map.calculateCameraOptionsFromTo(new maplibregl.LngLat(camPos[0], camPos[1]), camAlt,
     new maplibregl.LngLat(target[0], target[1]), terrainEle(target[0], target[1]) || ground);
