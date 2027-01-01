@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v83'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v84'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -756,20 +756,14 @@ function setRealView(on) {
 }
 
 let birdOn = false; // summit names stay on after bird's-eye until the map is flattened or the position button is pressed
-function setBird(on) { birdOn = on; $('b-bird').classList.toggle('on', on); } // the dark button: a tap on the map picks a place
+function setBird(on) { birdOn = on; $('b-bird').classList.toggle('on', on); } // the dark button: moving the map picks a place
+// Looks from the south to the north.
 function birdseye() {
   setRealView(false);
   setBird(true); fitSeq++; // cancels a pending re-framing
   if (!is3d) set3d(true, false);
   const c = viewPos() || map.getCenter().toArray();
-  let brg = map.getBearing();
-  if (sim) { /* picked place: keep the direction the map is facing */ }
-  else if (route && fix && route.last != null) { // look along the route ahead
-    const target = route.done + 800;
-    let j = route.last + 1;
-    while (j < route.pts.length - 1 && route.cum[j] < target) j++;
-    if (dist(c, route.pts[j]) > 30) brg = bearing(c, route.pts[j]);
-  } else if (heading != null) brg = heading;
+  const brg = 0;
   // camera 800 m above you and 1 km behind, looking at a point 500 m ahead of you
   const ground = groundEle(c[0], c[1]) || (!sim && fix && fix.alt) || 0;
   const camPos = destPoint(c, brg + 180, 1000), target = destPoint(c, brg, 500);
@@ -778,7 +772,7 @@ function birdseye() {
     new maplibregl.LngLat(target[0], target[1]), terrainEle(target[0], target[1]) || ground);
   follow = 0; setFollow(0);
   map.easeTo({ center: o.center, elevation: o.elevation, zoom: o.zoom, pitch: Math.min(o.pitch, 80), bearing: o.bearing, duration: 1200 });
-  if (!sim && !fix) toast('尚未定位，先以畫面中心鳥瞰。點一下地圖可改從那裡鳥瞰。', 5000);
+  if (!sim && !fix) toast('尚未定位，先以畫面中心鳥瞰。', 4000);
 }
 
 /* ---------- picked place: run bird's-eye / real view / see-through from any point on the map ---------- */
@@ -1328,30 +1322,28 @@ function openSheet(name) {
 }
 document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('click', () => openSheet(b.dataset.sheet)));
 document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => openSheet('')));
-// A tap on the map, found from the pointer events themselves: on the phone the map's own click event did not come
-// for a finger tap. One finger, down and up within half a second, hardly moved.
-function mapTap(x, y) {
-  if (document.querySelector('.sheet:not([hidden])')) { openSheet(''); return; } // a tap beside an open sheet only closes it
-  // In bird's-eye view a tap on the map picks that place: the view moves there, and real view starts from it.
-  if (birdOn && !real.on) {
-    const ll = map.unproject([x, y]);
-    setSim([+ll.lng.toFixed(6), +ll.lat.toFixed(6)]); birdseye();
-  }
-}
-{
-  const cv = map.getCanvas();
-  let down = null, fingers = 0;
-  cv.addEventListener('pointerdown', (e) => { fingers++; down = fingers === 1 ? { id: e.pointerId, x: e.clientX, y: e.clientY, t: Date.now() } : null; });
-  const up = (e, ok) => {
-    fingers = Math.max(0, fingers - 1);
-    const d = down; down = null;
-    if (!ok || !d || d.id !== e.pointerId || Date.now() - d.t > 500 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 14) return;
-    const r = cv.getBoundingClientRect();
-    mapTap(e.clientX - r.left, e.clientY - r.top);
-  };
-  cv.addEventListener('pointerup', (e) => up(e, true));
-  cv.addEventListener('pointercancel', (e) => up(e, false));
-}
+map.on('click', () => openSheet(''));
+// In bird's-eye view, moving the map by hand picks a place: a finger stays at one spot of the screen, in the middle
+// and a third of the way up from the bottom, and the ground under it is the picked place. Real view and bird's-eye then start from there. (Picking by a tap was tried first:
+// on the phone single taps did not arrive.)
+let panPick = false, panTold = false;
+map.on('move', (e) => {
+  if (!birdOn || real.on || !e.originalEvent) return; // only what the user's own fingers do
+  const box = map.getContainer();
+  const c = map.unproject([box.clientWidth / 2, box.clientHeight * 2 / 3]);
+  sim = [+c.lng.toFixed(6), +c.lat.toFixed(6)];
+  simName = ''; simNameEl.textContent = ''; simNameEl.hidden = true;
+  simMarker.setLngLat(sim).addTo(map);
+  if (!panPick) { panPick = true; renderPick(); }
+});
+const panDone = () => {
+  if (!panPick) return;
+  panPick = false;
+  peaks.key = ''; real.ground = null; real.key = '';
+  renderPick();
+  if (!panTold) { panTold = true; toast('手指指的地方就是選定的地點：按「實景」從那裡看出去，按「定位」回到自己的位置。', 7000); }
+};
+map.on('moveend', panDone);
 $('b-pick').addEventListener('click', () => {
   ensureCompass();
   if (sim) { setSim(null); toast('已清除選定地點，改回使用你的 GPS 位置。'); }
