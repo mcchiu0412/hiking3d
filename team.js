@@ -249,6 +249,38 @@ function teamShut() {
   setWake();
   renderTeam(); renderTeamTrails();
 }
+/* A team I joined and put aside may have been ended by its leader meanwhile. The leader's last note stays on the relay,
+   so while the list is on screen each such team is asked for that note, and a team that is over leaves the list. */
+let teamListChecked = 0;
+async function teamCheckList() {
+  const now = Date.now();
+  if (team.on || now - teamListChecked < 60000 || !window.isSecureContext || !crypto.subtle) return;
+  const list = teamList().filter((e) => e.role !== 'lead').slice(0, 8);
+  if (!list.length) return;
+  teamListChecked = now;
+  for (const e of list) {
+    let k;
+    try { k = await teamKeys(e.code); } catch (err) { continue; }
+    let over = false;
+    const conns = TEAM_RELAYS.map((url, i) => mqttConn(url, `hk3d-${team.id}-q${i}-${randomCode(4)}`, k.topic + '/+/g', async (topic, bytes) => {
+      if (over || bytes.length < 13) return;
+      let msg;
+      try { msg = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes.slice(0, 12) }, k.key, bytes.slice(12)))); } catch (err) { return; }
+      const id = topic.split('/')[2];
+      if (!msg || !msg.g || msg.id !== id || typeof msg.nl === 'string') return; // a note that hands the team over says nothing about its end
+      // the leader I knew, or one who took the team over from that leader
+      if (e.leaderId && e.leaderId !== id && !(Array.isArray(msg.was) && msg.was.includes(e.leaderId))) return;
+      const why = msg.end ? '已被隊長解散' : Array.isArray(msg.out) && msg.out.includes(team.id) ? '的隊長已把你移出' : Date.now() - msg.t > TEAM_EXPIRE ? '超過三個月沒有使用，已解散' : '';
+      if (!why || over) return;
+      over = true;
+      if (team.on && team.code === e.code) return; // entered meanwhile: the team itself deals with it
+      teamListDel(e.code); store.del('teamChat_' + e.code); store.del('teamKept_' + e.code); store.del('teamGot_' + e.code);
+      renderTeam();
+      toast(`「${e.tname || '隊伍'}」${why}，已從列表移除。`, 6000);
+    }, () => {}));
+    setTimeout(() => conns.forEach((c) => c.close()), 8000);
+  }
+}
 // Back into a team of the list.
 async function teamResume(e) {
   ensureAudio();
@@ -797,6 +829,7 @@ function teamPane(which, keep) {
   for (const b of $('team-seg').children) b.classList.toggle('on', (b.dataset.pane === 'lead') === lead);
   if (keep) store.set('teamPane', lead ? 'lead' : 'mem');
 }
+$('tab-team').addEventListener('click', () => { teamCheckList(); });
 $('team-seg').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) teamPane(b.dataset.pane, true); });
 function renderTeam() {
   const n = team.members.size;
