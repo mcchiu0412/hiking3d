@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v84'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v85'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -1323,14 +1323,14 @@ function openSheet(name) {
 document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('click', () => openSheet(b.dataset.sheet)));
 document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => openSheet('')));
 map.on('click', () => openSheet(''));
-// In bird's-eye view, moving the map by hand picks a place: a finger stays at one spot of the screen, in the middle
-// and a third of the way up from the bottom, and the ground under it is the picked place. Real view and bird's-eye then start from there. (Picking by a tap was tried first:
+// In bird's-eye view, moving the map by hand picks a place: a finger stays in the middle of the screen and the
+// ground under it is the picked place. (A third of the way up was tried: the finger then jumped when the view moved.) Real view and bird's-eye then start from there. (Picking by a tap was tried first:
 // on the phone single taps did not arrive.)
 let panPick = false, panTold = false;
 map.on('move', (e) => {
   if (!birdOn || real.on || !e.originalEvent) return; // only what the user's own fingers do
   const box = map.getContainer();
-  const c = map.unproject([box.clientWidth / 2, box.clientHeight * 2 / 3]);
+  const c = map.unproject([box.clientWidth / 2, box.clientHeight / 2]);
   sim = [+c.lng.toFixed(6), +c.lat.toFixed(6)];
   simName = ''; simNameEl.textContent = ''; simNameEl.hidden = true;
   simMarker.setLngLat(sim).addTo(map);
