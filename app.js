@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v86'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v87'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -760,8 +760,8 @@ function setBird(on) { birdOn = on; $('b-bird').classList.toggle('on', on); } //
 // The first press looks from the south to the north; every further press turns the view an eighth of a circle to
 // the right, around the same place, to look at what lies around it.
 let birdBrg = 0;
-function birdseye() {
-  birdBrg = birdOn && !real.on ? (birdBrg + 45) % 360 : 0;
+function birdseye(north) {
+  birdBrg = birdOn && !real.on && !north ? (birdBrg + 45) % 360 : 0;
   setRealView(false);
   setBird(true); fitSeq++; // cancels a pending re-framing
   if (!is3d) set3d(true, false);
@@ -1439,6 +1439,13 @@ $('b-loc').addEventListener('click', () => {
   if (!fix) toast('定位中…');
 });
 $('b-bird').addEventListener('click', () => { ensureCompass(); ensureAudio(); birdseye(); });
+// The compass of the map lays the map flat as well as turning it north. In bird's-eye view it only turns the view to
+// look from the south to the north.
+map.getContainer().addEventListener('click', (e) => {
+  if (!birdOn || real.on || !e.target.closest || !e.target.closest('.maplibregl-ctrl-compass')) return;
+  e.stopPropagation(); e.preventDefault();
+  birdseye(true);
+}, true);
 $('b-real').addEventListener('click', () => { ensureCompass(); ensureAudio(); startGps(); setRealView(!real.on); });
 { // height lever: drag anywhere on the track; the finger's height on the track is the value (log scale)
   const track = $('hover-track');
