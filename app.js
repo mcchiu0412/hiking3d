@@ -3,7 +3,7 @@
 
 // Shown on the map. major.minor.patch: 0.x while the app is still being tested; minor goes up with a new feature
 // (patch back to 0), patch with a correction only. Raise it with every release, together with the three ?v= in index.html.
-const APP_VERSION = 'v0.19.0';
+const APP_VERSION = 'v0.19.1';
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -720,6 +720,7 @@ function renderReal() {
     new maplibregl.LngLat(tgt[0], tgt[1]), camAlt - D * Math.cos(pr));
   o.bearing = brg; o.pitch = pitch;
   map.jumpTo(o);
+  document.body.style.setProperty('--brg', (-brg).toFixed(1) + 'deg'); // the compass needle, see style.css
   // MapLibre puts the far clipping plane at a distance in proportion to the camera's height above sea level, so
   // from low ground the mountains a few kilometres away were cut off. Draw to a fixed distance instead.
   const tr = map.transform;
