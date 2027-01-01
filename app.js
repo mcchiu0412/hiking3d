@@ -3,7 +3,7 @@
 
 // Shown on the map. major.minor.patch: 0.x while the app is still being tested; minor goes up with a new feature
 // (patch back to 0), patch with a correction only. Raise it with every release, together with the three ?v= in index.html.
-const APP_VERSION = 'v0.19.2';
+const APP_VERSION = 'v0.19.3';
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -353,7 +353,9 @@ function pickPeaks(m, W, H, cam0, flat) {
       continue;
     }
     // is there ground above the line of sight between the camera and the summit?
-    const steps = Math.max(6, Math.min(40, Math.round(d / 150)));
+    // A sample every 75 m or so: a sharp ridge in front stands above the line for only a few hundred metres of it,
+    // and with wider steps a summit just behind such a ridge was named as if it stood on the ridge's near side.
+    const steps = Math.max(6, Math.min(450, Math.round(d / 75)));
     let hidden = false;
     for (let i = 1; i < steps && !hidden; i++) {
       const t = i / steps; // 0 at the summit, 1 at the camera
@@ -372,7 +374,7 @@ function pickPeaks(m, W, H, cam0, flat) {
 function drawPeaks(ctx, m, W, H, cam, flat) {
   if (!peaks.list) { loadPeaks(); return; }
   const now = performance.now();
-  const key = [cam.lon.toFixed(4), cam.lat.toFixed(4), Math.round(cam.alt / 5), Math.round(map.getBearing() / 2), Math.round(map.getPitch() / 2), W, H, dem.version, flat, is3d].join();
+  const key = [cam.lon.toFixed(4), cam.lat.toFixed(4), Math.round(cam.alt / 5), Math.round(map.getBearing() / 2), Math.round(map.getPitch() / 2), W, H, dem.version, flat, is3d, real.zoom.toFixed(1)].join();
   if (key !== peaks.key) {
     if (now - peaks.at > 300) { peaks.key = key; peaks.at = now; peaks.sel = pickPeaks(m, W, H, cam, flat); }
     else { clearTimeout(peaks.again); peaks.again = setTimeout(() => map.triggerRepaint(), 320); }
