@@ -3,7 +3,7 @@
 
 // Shown on the map. major.minor.patch: 0.x while the app is still being tested; minor goes up with a new feature
 // (patch back to 0), patch with a correction only. Raise it with every release, together with the three ?v= in index.html.
-const APP_VERSION = 'v0.13.0';
+const APP_VERSION = 'v0.13.1';
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -1440,24 +1440,11 @@ $('b-pick').addEventListener('click', () => {
    search service when there is a connection. Only asked when the button is pressed, never while typing. */
 let searchSeq = 0;
 function goPlace(p, name) {
-  openSheet(''); setRealView(false); setFollow(0); setBirdTurn(false); // a new place: the next press of 鳥瞰 looks from the south
+  openSheet(''); setRealView(false); setFollow(0);
   setSim(p, name);
-  const cam = { center: p, zoom: Math.max(map.getZoom(), 14), bearing: map.getBearing(), pitch: map.getPitch() };
-  const seq = ++fitSeq;
-  map.flyTo(Object.assign({ duration: 1200 }, cam));
-  // Same trouble as in fitRoute: the terrain under a far-away place arrives after the move, and the camera is then
-  // left at its old height, which from the plains to a high mountain means inside the mountain (a screen of grey
-  // stripes). Set the view again, at the place's true height, once the terrain is there.
-  const again = () => {
-    if (seq !== fitSeq || real.on || follow) return;
-    let g = terrainEle(p[0], p[1]);
-    if (g == null) g = demSample(p[0], p[1], DEM_MAXZ, 0);
-    if (g == null || !is3d) { map.jumpTo(cam); return; }
-    map.setCenterClampedToGround(false);
-    map.jumpTo(Object.assign({ elevation: g }, cam));
-    map.setCenterClampedToGround(true);
-  };
-  setTimeout(() => map.once('idle', () => { again(); setTimeout(again, 1500); setTimeout(again, 4000); }), 1300);
+  // Straight into the bird's-eye view of the place, from the south: the button then reads 旋轉 and the next press
+  // turns the view. birdseye() goes to a far-away place first and waits for its terrain.
+  setBirdTurn(false); birdseye();
 }
 function searchRow(name, sub, p) {
   const b = document.createElement('button');
