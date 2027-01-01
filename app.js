@@ -3,7 +3,7 @@
 
 // Shown on the map. major.minor.patch: 0.x while the app is still being tested; minor goes up with a new feature
 // (patch back to 0), patch with a correction only. Raise it with every release, together with the three ?v= in index.html.
-const APP_VERSION = 'v0.17.3';
+const APP_VERSION = 'v0.17.4';
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -1814,6 +1814,50 @@ function replayClock(ms, long) {
   const s = Math.max(0, Math.round(ms / 1000)), z = (v) => String(v).padStart(2, '0');
   return long ? `${Math.floor(s / 3600)}:${z(Math.floor(s % 3600 / 60))}:${z(s % 60)}` : `${Math.floor(s / 60)}:${z(s % 60)}`;
 }
+// A mountain between the camera and the dot hides the track. Is the straight line from the camera (behind the dot at
+// bearing b, tilted by pitch, as far off as the zoom puts it) to the dot free of the ground?
+function replayClear(p, b, pitch, zoom) {
+  const g = groundEle(p[0], p[1]);
+  if (g == null) return true; // terrain not known here: nothing to judge by
+  const h = map.getContainer().clientHeight || 700, fov = (map.transform && map.transform.fov) || 36.87;
+  const D = h / 2 / Math.tan(fov * RAD / 2) * 40075016.686 * Math.cos(p[1] * RAD) / (512 * 2 ** zoom); // metres from camera to dot
+  const back = D * Math.sin(pitch * RAD), up = D * Math.cos(pitch * RAD);
+  for (let i = 1; i <= 10; i++) {
+    const f = i / 10.5, q = destPoint(p, b + 180, back * f), e = groundEle(q[0], q[1]);
+    if (e != null && e > g + up * f - Math.max(4, D * 0.02)) return false; // the ground reaches the line of sight (with a little room)
+  }
+  return true;
+}
+// The view to use instead of (b, pitch) when the ground is in the way. First the camera goes round the dot to a side
+// from which it is seen (the nearest free direction, kept for a while so that the view does not swing back and forth
+// along a ridge); only when no side is free, or for what is left, it rises and looks down more steeply.
+function replayView(p, b, pitch, zoom, dt) {
+  if (replay.viewT == null || (replay.viewT += dt) >= 120) { // not every frame: the ground is asked many times per try
+    replay.viewT = 0;
+    replay.hold = Math.max(0, (replay.hold || 0) - 120);
+    const cur = replay.swingWant || 0;
+    let pick = null;
+    if (!(cur && replay.hold > 0) && replayClear(p, b, pitch, zoom)) pick = 0;
+    else if (cur && replayClear(p, b + cur, pitch, zoom)) pick = cur;
+    else {
+      const sg = cur < 0 ? -1 : 1; // the side it is on already is tried first
+      for (const a of [30, 55, 80, 110, 140, 180]) {
+        if (replayClear(p, b + sg * a, pitch, zoom)) { pick = sg * a; break; }
+        if (replayClear(p, b - sg * a, pitch, zoom)) { pick = -sg * a; break; }
+      }
+      if (pick != null) replay.hold = 2500;
+    }
+    if (pick == null) pick = cur; // no side is free
+    replay.swingWant = pick;
+    let need = 0;
+    while (need < pitch - 12 && !replayClear(p, b + pick, pitch - need, zoom)) need += 7;
+    replay.liftWant = need ? need + 5 : 0;
+  }
+  const sw = replay.swing || 0, lf = replay.lift || 0, lw = replay.liftWant || 0;
+  replay.swing = sw + ((replay.swingWant || 0) - sw) * Math.min(1, dt / 700);
+  replay.lift = lf + (lw - lf) * Math.min(1, dt / (lw > lf ? 350 : 2500));
+  return { b: b + replay.swing, pitch: Math.max(10, pitch - replay.lift) };
+}
 function startReplay(item) {
   if (replay.on) stopReplay();
   selectRoute(item); fitSeq++;
@@ -1884,8 +1928,9 @@ function replayFrame(now) {
   if (ci) {
     ci.left -= dt;
     const k = 1 - Math.max(0, ci.left) / REPLAY_CIRCLE_MS, e = k * k * (3 - 2 * k);
-    map.jumpTo({ center: ci.p, bearing: ci.b0 + 70 * e, pitch: ci.p0 + (66 - ci.p0) * e, zoom: ci.z0 + 0.5 * e });
-    if (ci.left <= 0) { replay.circle = null; replay.ease = { b: ci.b0 + 70, p: 66, z: ci.z0 + 0.5, left: 1500 }; replayShowPhoto(ci.m); }
+    const cb = ci.b0 + 70 * e, cz = ci.z0 + 0.5 * e, cv = replayView(ci.p, cb, ci.p0 + (66 - ci.p0) * e, cz, dt);
+    map.jumpTo({ center: ci.p, bearing: cv.b, pitch: cv.pitch, zoom: cz });
+    if (ci.left <= 0) { replay.circle = null; replay.ease = { b: cb, p: 66, z: cz, left: 1500 }; replayShowPhoto(ci.m); }
     return;
   }
   let d = Math.min(total, replay.d + total * dt / replay.dur);
@@ -1904,7 +1949,8 @@ function replayFrame(now) {
     if (ea.left <= 0) replay.ease = null;
   }
   replayMarker.setLngLat(p);
-  map.jumpTo({ center: p, bearing: b, pitch: pi, zoom: zo });
+  const vw = replayView(p, b, pi, zo, dt);
+  map.jumpTo({ center: p, bearing: vw.b, pitch: vw.pitch, zoom: zo });
   $('replay-info').textContent = `${(d / 1000).toFixed(total < 2000 ? 2 : 1)}／${(total / 1000).toFixed(total < 2000 ? 2 : 1)} km` + (replay.t0 != null && p.t != null ? `｜經過 ${replayClock(p.t - replay.t0, replay.long)}` : '');
   if (st && d >= st.d) { replay.circle = { m: st.m, p, b0: b, p0: pi, z0: zo, left: REPLAY_CIRCLE_MS }; return; }
   if (d >= total) { stopReplay(true); toast('重播結束。'); }
