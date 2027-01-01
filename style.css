@@ -39,7 +39,7 @@ main { position: relative; flex: 1; min-height: 0; background: #dfe6dc; }
 }
 
 #side {
-  position: absolute; z-index: 4; right: calc(env(safe-area-inset-right) + 10px); top: 62px;
+  position: absolute; z-index: 4; right: calc(env(safe-area-inset-right) + 10px); top: calc(18px + 48px * var(--fs)); /* under the compass */
   display: flex; flex-direction: column; gap: 8px;
 }
 #side button {
@@ -257,3 +257,11 @@ body.real .maplibregl-ctrl-scale { display: none; } /* a scale bar means nothing
   font-size: calc(13px * var(--fs)); font-weight: 700; color: #fff; background: rgba(198,40,40,.92); padding: 3px 10px; border-radius: 12px;
 }
 #team-banner::before { content: '● '; }
+
+/* the compass: as large as the round buttons beside the map, its north end red */
+.maplibregl-ctrl-top-right .maplibregl-ctrl-group { border-radius: 50%; margin: 10px calc(env(safe-area-inset-right) + 10px) 0 0; box-shadow: 0 1px 6px rgba(0,0,0,.35); }
+.maplibregl-ctrl-group button.maplibregl-ctrl-compass { width: calc(48px * var(--fs)); height: calc(48px * var(--fs)); border-radius: 50%; }
+.maplibregl-ctrl button.maplibregl-ctrl-compass .maplibregl-ctrl-icon {
+  background-size: 100% 100%;
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 29 29'%3E%3Cpath d='M9.5 14.2 14.5 4.5l5 9.7z' fill='%23d32f2f'/%3E%3Cpath d='M9.5 14.8 14.5 24.5l5-9.7z' fill='%239aa5a0'/%3E%3C/svg%3E");
+}
