@@ -3,7 +3,7 @@
 
 // Shown on the map. major.minor.patch: 0.x while the app is still being tested; minor goes up with a new feature
 // (patch back to 0), patch with a correction only. Raise it with every release, together with the three ?v= in index.html.
-const APP_VERSION = 'v0.17.1';
+const APP_VERSION = 'v0.17.2';
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -1670,6 +1670,8 @@ $('pick-add').addEventListener('click', async () => {
 });
 $('route-photo').addEventListener('click', () => {
   if (NATIVE_PICK && !pickDenied) { openPick(); return; }
+  // An installed app from before the album part can only call the phone's own chooser, which shows every picture.
+  if (!NATIVE_PICK && window.Capacitor && typeof Capacitor.nativePromise === 'function') toast('這支手機的 App 是舊版：請重新下載安裝 APK，才會只列出軌跡時間內的照片。', 9000);
   $('photo-pick').value = ''; $('photo-pick').click();
 });
 $('photo-pick').addEventListener('change', (ev) => importPhotos(Array.from(ev.target.files)));
@@ -1803,7 +1805,14 @@ function replayPos(d) {
   let lo = 0, hi = cum.length - 1;
   while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (cum[mid] <= d) lo = mid; else hi = mid; }
   const k = cum[hi] > cum[lo] ? Math.max(0, Math.min(1, (d - cum[lo]) / (cum[hi] - cum[lo]))) : 0;
-  return [pts[lo][0] + (pts[hi][0] - pts[lo][0]) * k, pts[lo][1] + (pts[hi][1] - pts[lo][1]) * k];
+  const p = [pts[lo][0] + (pts[hi][0] - pts[lo][0]) * k, pts[lo][1] + (pts[hi][1] - pts[lo][1]) * k];
+  if (pts[lo][3] != null && pts[hi][3] != null) p.t = pts[lo][3] + (pts[hi][3] - pts[lo][3]) * k; // when the walker was here
+  return p;
+}
+// time walked so far, as on a stopwatch: 0:07:30, or 7:30 for a walk of under an hour
+function replayClock(ms, long) {
+  const s = Math.max(0, Math.round(ms / 1000)), z = (v) => String(v).padStart(2, '0');
+  return long ? `${Math.floor(s / 3600)}:${z(Math.floor(s % 3600 / 60))}:${z(s % 60)}` : `${Math.floor(s / 60)}:${z(s % 60)}`;
 }
 function startReplay(item) {
   if (replay.on) stopReplay();
@@ -1821,8 +1830,10 @@ function startReplay(item) {
     }
     return { m, d: route.cum[best] };
   }).sort((a, b) => a.d - b.d);
-  // a short walk takes three quarters of a minute, a long one four minutes at most
-  const dur = Math.max(45, Math.min(240, route.total / 1000 * 12)) * 1000;
+  // Always much faster than it was walked: 15 seconds per kilometre, a short walk not under 20 seconds, and the
+  // longest track 5 minutes (the photos come on top of that).
+  const dur = Math.max(20, Math.min(300, route.total / 1000 * 15)) * 1000;
+  const tA = pts[0][3], tB = pts[pts.length - 1][3];
   // How near the camera flies follows the size of the track: a walk around the block is watched from close by, a
   // day in the mountains from further off. z0 is two steps closer than the view that shows the whole track.
   const bb = routeBounds(0), fit = map.cameraForBounds([[bb.w, bb.s], [bb.e, bb.n]], { padding: 40 });
@@ -1831,7 +1842,7 @@ function startReplay(item) {
   replay = { on: false, z0 };
   const p0 = replayPos(0), q0 = replayPos(Math.min(route.total, look)), c0 = replayCam(0);
   const brg0 = bearing(p0, q0) || 0;
-  replay = { on: true, z0, look, paused: false, d: 0, dur, last: performance.now(), brg: brg0, t: 0, startAt: performance.now() + REPLAY_IN_MS + 200, stops, si: 0, show: null, circle: null, raf: 0 };
+  replay = { on: true, z0, look, t0: timed && tB > tA ? tA : null, long: timed && tB - tA >= 3600000, paused: false, d: 0, dur, last: performance.now(), brg: brg0, t: 0, startAt: performance.now() + REPLAY_IN_MS + 200, stops, si: 0, show: null, circle: null, raf: 0 };
   replayMarker.setLngLat(p0).addTo(map);
   // opening: from the whole track (selectRoute has just framed it) down to the start
   map.flyTo({ center: p0, bearing: brg0 + c0.turn, pitch: c0.pitch, zoom: c0.zoom, duration: REPLAY_IN_MS, essential: true });
@@ -1894,7 +1905,7 @@ function replayFrame(now) {
   }
   replayMarker.setLngLat(p);
   map.jumpTo({ center: p, bearing: b, pitch: pi, zoom: zo });
-  $('replay-info').textContent = `重播 ${(d / 1000).toFixed(1)}／${(total / 1000).toFixed(1)} km`;
+  $('replay-info').textContent = `${(d / 1000).toFixed(total < 2000 ? 2 : 1)}／${(total / 1000).toFixed(total < 2000 ? 2 : 1)} km` + (replay.t0 != null && p.t != null ? `｜經過 ${replayClock(p.t - replay.t0, replay.long)}` : '');
   if (st && d >= st.d) { replay.circle = { m: st.m, p, b0: b, p0: pi, z0: zo, left: REPLAY_CIRCLE_MS }; return; }
   if (d >= total) { stopReplay(true); toast('重播結束。'); }
 }
