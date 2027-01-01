@@ -3,7 +3,7 @@
 
 // Shown on the map. major.minor.patch: 0.x while the app is still being tested; minor goes up with a new feature
 // (patch back to 0), patch with a correction only. Raise it with every release, together with the three ?v= in index.html.
-const APP_VERSION = 'v0.18.0';
+const APP_VERSION = 'v0.18.1';
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -1800,7 +1800,7 @@ $('rec-kmz').addEventListener('click', () => exportKmz(recName(), rec.pts, rec.p
 /* ---------- marks set while recording ----------
    A press on 標記 puts a named mark at the place where one stands: a name is picked from a few usual ones or typed.
    A tap on a mark renames or removes it, also later on the saved track. They are the waypoints of the GPX file. */
-const MARK_NAMES = ['水源', '岔路', '營地', '休息點', '危險路段', '展望點'];
+const MARK_NAMES = ['岔路', '水源', '休息點', '登山口', '山屋', '營地', '三角點', '展望點', '危險路段']; // the most used first
 let recWptMarks = [], markCtx = null; // markCtx: { add: [lon, lat, height, time] } or { owner: 'rec' | 'route', i }
 function renderRecWpts() {
   recWptMarks.forEach((m) => m.remove()); recWptMarks = [];
@@ -1900,43 +1900,49 @@ function replayClock(ms, long) {
   const s = Math.max(0, Math.round(ms / 1000)), z = (v) => String(v).padStart(2, '0');
   return long ? `${Math.floor(s / 3600)}:${z(Math.floor(s % 3600 / 60))}:${z(s % 60)}` : `${Math.floor(s / 60)}:${z(s % 60)}`;
 }
-// A mountain between the camera and the dot hides the track. Is the straight line from the camera (behind the dot at
-// bearing b, tilted by pitch, as far off as the zoom puts it) to the dot free of the ground?
-function replayClear(p, b, pitch, zoom) {
+// A mountain between the camera and the track hides it. Is the straight line from the camera (behind the place p at
+// bearing b, tilted by pitch, as far off as the zoom puts it) to the point q of the track free of the ground?
+function replayClear(p, b, pitch, zoom, q) {
   const g = groundEle(p[0], p[1]);
   if (g == null) return true; // terrain not known here: nothing to judge by
   const h = map.getContainer().clientHeight || 700, fov = (map.transform && map.transform.fov) || 36.87;
-  const D = h / 2 / Math.tan(fov * RAD / 2) * 40075016.686 * Math.cos(p[1] * RAD) / (512 * 2 ** zoom); // metres from camera to dot
-  const back = D * Math.sin(pitch * RAD), up = D * Math.cos(pitch * RAD);
+  const D = h / 2 / Math.tan(fov * RAD / 2) * 40075016.686 * Math.cos(p[1] * RAD) / (512 * 2 ** zoom); // metres from camera to p
+  const cam = destPoint(p, b + 180, D * Math.sin(pitch * RAD)), camH = g + D * Math.cos(pitch * RAD);
+  const t = q || p, tg = q ? groundEle(q[0], q[1]) : g;
+  if (tg == null) return true;
   for (let i = 1; i <= 10; i++) {
-    const f = i / 10.5, q = destPoint(p, b + 180, back * f), e = groundEle(q[0], q[1]);
-    if (e != null && e > g + up * f - Math.max(4, D * 0.02)) return false; // the ground reaches the line of sight (with a little room)
+    const f = i / 10.5, e = groundEle(cam[0] + (t[0] - cam[0]) * f, cam[1] + (t[1] - cam[1]) * f); // from the camera (f = 0) to the point
+    if (e != null && e > camH + (tg - camH) * f - Math.max(4, D * 0.02)) return false; // the ground reaches the line of sight (with a little room)
   }
   return true;
 }
-// The view to use instead of (b, pitch) when the ground is in the way. First the camera goes round the dot to a side
-// from which it is seen (the nearest free direction, kept for a while so that the view does not swing back and forth
-// along a ridge); only when no side is free, or for what is left, it rises and looks down more steeply.
+// The view to use instead of (b, pitch) when the ground is in the way. A camera that only follows the direction of
+// travel ends up behind every ridge the trail goes round, so the side is chosen by what it shows: the dot, the stretch
+// it is about to run (so that the camera has turned before the dot goes out of sight) and the stretch it came along.
+// The side that shows most wins, the one in use is kept while it is as good as any (no swinging back and forth), and
+// among equals the one nearest to straight behind. Only when no side shows the dot the camera rises instead.
 function replayView(p, b, pitch, zoom, dt) {
   if (replay.viewT == null || (replay.viewT += dt) >= 120) { // not every frame: the ground is asked many times per try
     replay.viewT = 0;
     replay.hold = Math.max(0, (replay.hold || 0) - 120);
-    const cur = replay.swingWant || 0;
-    let pick = null;
-    if (!(cur && replay.hold > 0) && replayClear(p, b, pitch, zoom)) pick = 0;
-    else if (cur && replayClear(p, b + cur, pitch, zoom)) pick = cur;
-    else {
-      const sg = cur < 0 ? -1 : 1; // the side it is on already is tried first
+    const total = route.total, ahead = replayPos(Math.min(total, replay.d + replay.look * 1.5)), behind = replayPos(Math.max(0, replay.d - replay.look));
+    const score = (a) => !replayClear(p, b + a, pitch, zoom) ? 0 : !replayClear(p, b + a, pitch, zoom, ahead) ? 1 : !replayClear(p, b + a, pitch, zoom, behind) ? 2 : 3;
+    const cur = replay.swingWant || 0, sg = cur < 0 ? -1 : 1;
+    let pick = 0, best = score(0);
+    if (best < 3 || (cur && replay.hold > 0)) {
+      const sc = cur ? score(cur) : best;
+      if (cur && sc >= best && (sc > best || replay.hold > 0)) { pick = cur; best = sc; }
       for (const a of [30, 55, 80, 110, 140, 180]) {
-        if (replayClear(p, b + sg * a, pitch, zoom)) { pick = sg * a; break; }
-        if (replayClear(p, b - sg * a, pitch, zoom)) { pick = -sg * a; break; }
+        if (best === 3) break;
+        for (const o of [sg * a, -sg * a]) {
+          const v = score(o);
+          if (v > best) { best = v; pick = o; replay.hold = 2500; }
+        }
       }
-      if (pick != null) replay.hold = 2500;
     }
-    if (pick == null) pick = cur; // no side is free
     replay.swingWant = pick;
     let need = 0;
-    while (need < pitch - 12 && !replayClear(p, b + pick, pitch - need, zoom)) need += 7;
+    if (!best) while (need < pitch - 12 && !replayClear(p, b + pick, pitch - need, zoom)) need += 7;
     replay.liftWant = need ? need + 5 : 0;
   }
   const sw = replay.swing || 0, lf = replay.lift || 0, lw = replay.liftWant || 0;
