@@ -28,10 +28,15 @@ jobs:
           java-version: 21
 
       # the same signing key every time, so a new APK installs over the old one
-      - uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: debug-keystore-v1
+      - name: Signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
+        run: |
+          set -o pipefail
+          if [ -z "$KEYSTORE_B64" ]; then echo "The repository secret DEBUG_KEYSTORE_B64 is missing." | tee build.log; exit 1; fi
+          mkdir -p ~/.android
+          echo "$KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+          keytool -list -keystore ~/.android/debug.keystore -storepass android 2>&1 | grep -i -E "fingerprint|error|exception" | tee build.log
 
       - name: Make the Android project
         working-directory: android-shell
