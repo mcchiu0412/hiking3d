@@ -22,7 +22,7 @@
 <link rel="apple-touch-icon" href="icons/yushan-180.png">
 <link rel="icon" href="icons/yushan-192.png">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=90">
+<link rel="stylesheet" href="style.css?v=91">
 </head>
 <body>
 <header id="stats">
@@ -161,6 +161,20 @@
   <section class="sheet" id="sheet-layers" hidden>
     <h2>設定<button class="x" type="button" data-close>關閉</button></h2>
     <label class="field">我的暱稱 <input id="set-name" type="text" maxlength="12" placeholder="隊友看到的名字" autocomplete="nickname"></label>
+    <label class="field">字體大小
+      <select id="font">
+        <option value="std">標準</option>
+        <option value="big">大</option>
+        <option value="huge">特大</option>
+      </select>
+    </label>
+    <label class="field">山名數量
+      <select id="peak-n">
+        <option value="6">6 座</option>
+        <option value="10">10 座</option>
+        <option value="15">15 座</option>
+      </select>
+    </label>
     <label class="radio"><input type="radio" name="base" value="auto"> 自動（台灣用魯地圖，國外用 OpenTopoMap）</label>
     <label class="radio"><input type="radio" name="base" value="rudy"> 台灣・魯地圖（登山等高線圖）</label>
     <label class="radio"><input type="radio" name="base" value="photo"> 台灣・正射影像（國土測繪中心）</label>
@@ -206,7 +220,7 @@
 </nav>
 
 <script src="vendor/maplibre-gl.js"></script>
-<script src="app.js?v=90"></script>
-<script src="team.js?v=90"></script>
+<script src="app.js?v=91"></script>
+<script src="team.js?v=91"></script>
 </body>
 </html>

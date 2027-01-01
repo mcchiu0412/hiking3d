@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v90'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v91'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -39,6 +39,12 @@ const store = {
 };
 // Once: display settings kept from earlier versions go back to the defaults, so that every device looks like a
 // freshly installed app. Routes, recordings, the nickname and the team are not touched.
+// Text size chosen in the settings: every size in style.css is multiplied by --fs, and so are the names drawn on
+// the map's own canvas.
+const FONT_K = { std: 1, big: 1.15, huge: 1.3 };
+let fontK = 1;
+function setFont(v) { fontK = FONT_K[v] || 1; document.documentElement.style.setProperty('--fs', fontK); }
+setFont(store.get('font', 'std'));
 if (store.get('prefsV', 0) < 71) {
   for (const k of ['base', 'tint', 'contrast', 'shade', 'is3d', 'teamFar', 'teamTrails', 'teamNameSet']) store.del(k);
   store.set('prefsV', 71);
@@ -294,7 +300,8 @@ window._drawGhost = drawGhost;
 const peaks = { list: null, asked: null, sel: [], key: '', at: 0 };
 const PEAK_RANGE = 40000, PEAK_NEAR = 80;
 // by kind: 0 peak, 1 hut, 2 camp, 3 water. Huts and camps share one allowance, and only the high ones count.
-const KIND_MAX = [6, 4, 4, 4], KIND_RANGE = [40000, 15000, 15000, 8000], KIND_MIN_H = [1000, 1000, 1500, 500], KIND_GRP = [0, 1, 1, 2];
+const KIND_MAX = [10, 4, 4, 4], KIND_RANGE = [40000, 15000, 15000, 8000], KIND_MIN_H = [1000, 1000, 1500, 500], KIND_GRP = [0, 1, 1, 2];
+KIND_MAX[0] = [6, 10, 15].includes(store.get('peakN', 10)) ? store.get('peakN', 10) : 10; // summits named at once: chosen in the settings
 const FLAT_MAX = 14, FLAT_RANGE = 30000, FLAT_MIN_ZOOM = 11.5; // huts and camps on the ordinary map
 const KIND_COL = [['#b71c1c', '#7f0000'], ['#0d47a1', '#0b3270'], ['#1b5e20', '#124116'], ['#00838f', '#005f69']], KIND_WORD = ['山峰', '山屋', '營地', '水源'];
 function loadPeaks() { // [[lon, lat, height or 0, name, kind]], from OpenStreetMap; peaks have no kind
@@ -369,6 +376,7 @@ function drawPeaks(ctx, m, W, H, cam, flat) {
     else { clearTimeout(peaks.again); peaks.again = setTimeout(() => map.triggerRepaint(), 320); }
   }
   const F = 'system-ui, -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif';
+  const K = fontK, LH = 38 * K; /* LH: the height of one name with its second line */
   const boxes = [];
   ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.lineJoin = 'round'; ctx.setLineDash([]);
   for (const p of peaks.sel) { // nearest first, so a nearer name keeps the lower place
@@ -382,17 +390,17 @@ function drawPeaks(ctx, m, W, H, cam, flat) {
     if (!s || s[0] < -50 || s[0] > W + 50 || s[1] < 0 || s[1] > H + 50) continue;
     // on the ordinary map a water point without a name of its own is only a drop: the word would be the same everywhere
     if (flat && p.kind === 3 && p.name === '水源') { boxes.push([s[0], s[1] - 38, 20, s, p, true]); continue; }
-    ctx.font = '700 16px ' + F;
-    const w = Math.max(ctx.measureText(p.name).width, 70) + 10;
+    ctx.font = '700 ' + 16 * K + 'px ' + F;
+    const w = Math.max(ctx.measureText(p.name).width, 70 * K) + 10;
     const xMin = w / 2 + (real.on ? 92 : 4), xMax = W - w / 2 - 74; // keep clear of the height lever and the buttons
     const x0 = Math.max(xMin, Math.min(xMax, s[0]));
-    const free = (x, top) => !boxes.some((b) => Math.abs(b[0] - x) < (b[2] + w) / 2 + 4 && Math.abs(b[1] - top) < 38);
-    let x = x0, top = Math.max(4, s[1] - 62), found = false;
+    const free = (x, top) => !boxes.some((b) => Math.abs(b[0] - x) < (b[2] + w) / 2 + 4 && Math.abs(b[1] - top) < LH);
+    let x = x0, top = Math.max(4, s[1] - 24 - LH), found = false;
     // straight above the summit if there is room; otherwise higher, then to either side
     for (const dx of [0, 1, -1, 2, -2, 3, -3]) {
       const xx = x0 + dx * (w + 8);
       if (xx < xMin || xx > xMax) continue;
-      for (let t = Math.max(4, s[1] - 62); t >= 4 && !found; t -= 38) if (free(xx, t)) { x = xx; top = t; found = true; }
+      for (let t = Math.max(4, s[1] - 24 - LH); t >= 4 && !found; t -= LH) if (free(xx, t)) { x = xx; top = t; found = true; }
       if (found) break;
     }
     if (!found) continue; // no room left for this name
@@ -401,9 +409,9 @@ function drawPeaks(ctx, m, W, H, cam, flat) {
   for (const [x, top, , s, p] of boxes) { // all the pointers first, so none runs across a name
     const col = KIND_COL[p.kind][0];
     ctx.strokeStyle = 'rgba(255,255,255,0.95)'; ctx.lineWidth = 3.5;
-    ctx.beginPath(); ctx.moveTo(s[0], s[1]); ctx.lineTo(x, top + 38); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(s[0], s[1]); ctx.lineTo(x, top + LH); ctx.stroke();
     ctx.strokeStyle = col; ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.moveTo(s[0], s[1]); ctx.lineTo(x, top + 38); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(s[0], s[1]); ctx.lineTo(x, top + LH); ctx.stroke();
     ctx.fillStyle = col; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
     ctx.beginPath();
     const X = s[0], Y = s[1];
@@ -433,10 +441,10 @@ function drawPeaks(ctx, m, W, H, cam, flat) {
   ctx.strokeStyle = 'rgba(255,255,255,0.95)'; ctx.lineWidth = 4;
   for (const [x, top, , , p, bare] of boxes) {
     if (bare) continue;
-    ctx.font = '700 16px ' + F;
-    ctx.strokeText(p.name, x, top + 16); ctx.fillStyle = KIND_COL[p.kind][1]; ctx.fillText(p.name, x, top + 16);
-    ctx.font = '600 12px ' + F;
-    ctx.strokeText(p.sub, x, top + 32); ctx.fillStyle = '#222'; ctx.fillText(p.sub, x, top + 32);
+    ctx.font = '700 ' + 16 * K + 'px ' + F;
+    ctx.strokeText(p.name, x, top + 16 * K); ctx.fillStyle = KIND_COL[p.kind][1]; ctx.fillText(p.name, x, top + 16 * K);
+    ctx.font = '600 ' + 12 * K + 'px ' + F;
+    ctx.strokeText(p.sub, x, top + 32 * K); ctx.fillStyle = '#222'; ctx.fillText(p.sub, x, top + 32 * K);
   }
 }
 
@@ -1159,8 +1167,8 @@ function drawProfile() {
   ctx.lineTo(W, H); ctx.closePath();
   ctx.fillStyle = 'rgba(31,111,84,0.25)'; ctx.fill();
   ctx.strokeStyle = '#1f6f54'; ctx.lineWidth = 1.5; ctx.stroke();
-  ctx.fillStyle = '#3d5248'; ctx.font = '11px system-ui, sans-serif';
-  ctx.fillText(Math.round(hi) + ' m', 4, 11);
+  ctx.fillStyle = '#3d5248'; ctx.font = 11 * fontK + 'px system-ui, sans-serif';
+  ctx.fillText(Math.round(hi) + ' m', 4, 11 * fontK);
   ctx.fillText(Math.round(lo) + ' m', 4, H - 3);
   if (fix && route.last != null) {
     ctx.strokeStyle = '#1565c0'; ctx.lineWidth = 2;
@@ -1546,12 +1554,24 @@ $('nav-toggle').addEventListener('click', () => {
   setNav(!navOn);
   if (navOn) openSheet('');
 });
+// My own recording, and for a leader or a stay-behind the members' trails, into the route list. auto: called when
+// the team ends; then nothing is stored twice if it was all saved already. Returns [own trail saved, members saved].
+let savedSig = '';
+async function saveTrails(auto) {
+  const z = (v) => String(v).padStart(2, '0');
+  const sig = rec.pts.length + '/' + (typeof teamTrailSig === 'function' ? teamTrailSig() : '');
+  if (auto && sig === savedSig) return [0, 0];
+  const own = rec.pts.length >= 2 ? 1 : 0;
+  const d = new Date(own ? rec.pts[0][3] : Date.now());
+  const stamp = `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`;
+  if (own) await addToLibrary({ name: '我的軌跡 ' + stamp, pts: rec.pts.map((p) => [p[0], p[1], p[2], p[3]]), wpts: [] }); // with the times: they go into the GPX file
+  const k = typeof teamSaveTrails === 'function' ? await teamSaveTrails(stamp) : 0; // the leader keeps the members' trails too
+  savedSig = sig;
+  return [own, k];
+}
 $('rec-save').addEventListener('click', async () => {
   if (rec.pts.length < 2) return;
-  const d = new Date(rec.pts[0][3]);
-  const name = `我的軌跡 ${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-  await addToLibrary({ name, pts: rec.pts.map((p) => [p[0], p[1], p[2], p[3]]), wpts: [] }); // with the times: they go into the GPX file
-  const k = typeof teamSaveTrails === 'function' ? await teamSaveTrails(name.slice(5)) : 0; // the leader keeps the members' trails too
+  const [, k] = await saveTrails(false);
   toast(k ? `已存入「路線 → 我的路線」，連同 ${k} 位隊員的軌跡` : '已存入「路線 → 我的路線」');
 });
 
@@ -1603,6 +1623,17 @@ $('shade').addEventListener('change', () => {
 document.querySelectorAll('input[name=base]').forEach((r) => {
   r.checked = r.value === basePref;
   r.addEventListener('change', () => { basePref = r.value; store.set('base', basePref); applyBase(); });
+});
+
+$('peak-n').value = String(KIND_MAX[0]);
+$('peak-n').addEventListener('change', (e) => {
+  KIND_MAX[0] = +e.target.value; store.set('peakN', KIND_MAX[0]);
+  peaks.key = ''; map.triggerRepaint();
+});
+$('font').value = store.get('font', 'std');
+$('font').addEventListener('change', (e) => {
+  store.set('font', e.target.value); setFont(e.target.value);
+  peaks.key = ''; map.triggerRepaint();
 });
 
 document.addEventListener('visibilitychange', () => {

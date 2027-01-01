@@ -351,7 +351,12 @@ async function teamReceive(topic, bytes) {
     team.tname = String(msg.tn || '').trim().slice(0, 16);
     team.leaderName = String(msg.ln || '').trim().slice(0, 12);
     team.out = Array.isArray(msg.out) ? msg.out.filter((x) => typeof x === 'string').slice(0, 100) : [];
-    if (msg.end) { await teamLeave(true, false); toast('隊長已解散隊伍。', 8000); return; }
+    if (msg.end) {
+      const k = team.role === 'watch' ? (await saveTrails(true))[1] : 0; // the stay-behind keeps what was received
+      await teamLeave(true, false);
+      toast(k ? `隊長已解散隊伍。${k} 人的軌跡已存入「路線 → 我的路線」。` : '隊長已解散隊伍。', 8000);
+      return;
+    }
     if (now - msg.t > TEAM_EXPIRE) { await teamLeave(true, false); toast('隊長已超過兩星期沒有開啟 App，隊伍自動解散。', 8000); return; }
     if (team.out.includes(team.id)) { await teamLeave(true, false); toast('你已被隊長移出隊伍。', 8000); return; }
     team.leaderSeen = msg.t; teamSave();
@@ -582,6 +587,9 @@ function teamShowTrail(m) {
   }
 }
 // With the leader's own recording, the members' trails go into the route list as well.
+function teamTrailSig() { // changes whenever a trail has grown
+  return team.on ? [...team.members.values()].map((m) => m.id + ':' + teamTrailOf(m).length).join() : '';
+}
 async function teamSaveTrails(stamp) {
   if (!team.on || team.role === 'mem') return 0;
   let k = 0;
@@ -779,9 +787,13 @@ async function teamInvite() {
   });
   $('team-scan').addEventListener('click', () => { ensureAudio(); if (nick()) scanStart(); });
   $('scan-cancel').addEventListener('click', scanStop);
-  $('team-leave').addEventListener('click', () => {
+  $('team-leave').addEventListener('click', async () => {
     const lead = team.role === 'lead';
-    if (confirm(lead ? '解散隊伍？所有隊員都會被移出。' : '離開隊伍？隊友將不再看到你的位置。')) teamLeave(false, lead);
+    if (!confirm(lead ? '解散隊伍？所有隊員都會被移出，軌跡會自動存入「我的路線」。' : '離開隊伍？隊友將不再看到你的位置。')) return;
+    // the leader's own trail and the members' are kept before they go: after the team ends they cannot be fetched again
+    const [own, k] = lead ? await saveTrails(true) : [0, 0];
+    await teamLeave(own + k > 0, lead);
+    if (own + k) toast(`隊伍已解散。${own + k} 條軌跡已存入「路線 → 我的路線」，可在那裡匯出 GPX。`, 8000);
   });
   $('team-far').addEventListener('change', () => { team.far = +$('team-far').value; store.set('teamFar', team.far); for (const m of team.members.values()) m.far = false; teamCheck(); });
   document.addEventListener('visibilitychange', () => {
