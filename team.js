@@ -815,9 +815,10 @@ function renderTeam() {
     const all = team.on ? [] : teamList();
     if (!team.on) teamPane(store.get('teamPane', '') || (all.length && all[0].role === 'lead' ? 'lead' : 'mem')); // first time: where the latest team is; most people are members
     for (const [boxId, listId, lead] of [['team-led', 'team-led-list', true], ['team-was', 'team-was-list', false]]) {
-      // one line for one name: of teams with the same name only the latest is listed (the list is newest first)
+      // Teams I lead: one line for one name, only the latest of those with the same name (the list is newest first).
+      // Teams I joined are all listed: two leaders may well have picked the same name.
       const seen = new Set(), box = $(listId);
-      const part = all.filter((e) => (e.role === 'lead') === lead).filter((e) => { const k = (e.tname || '').trim(); if (seen.has(k)) return false; seen.add(k); return true; });
+      const part = all.filter((e) => (e.role === 'lead') === lead).filter((e) => { const k = (e.tname || '').trim(); if (!lead) return true; if (seen.has(k)) return false; seen.add(k); return true; });
       $(boxId).hidden = !part.length;
       box.textContent = '';
       for (const e of part) {

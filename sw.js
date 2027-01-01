@@ -1,5 +1,5 @@
 // Service worker: app shell + map tiles, so the app works without signal.
-const SHELL = 'shell-v100';
+const SHELL = 'shell-v101';
 const TILES = 'tiles-v1'; // must match TILE_CACHE in app.js
 const SHELL_FILES = [
   './', 'index.html', 'style.css', 'app.js', 'team.js', 'manifest.webmanifest', 'peaks.json', 'huts.json',
