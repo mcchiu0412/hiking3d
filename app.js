@@ -3,7 +3,7 @@
 
 // Shown on the map. major.minor.patch: 0.x while the app is still being tested; minor goes up with a new feature
 // (patch back to 0), patch with a correction only. Raise it with every release, together with the three ?v= in index.html.
-const APP_VERSION = 'v0.18.2';
+const APP_VERSION = 'v0.19.0';
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -654,12 +654,25 @@ function alarm() {
 
 /* ---------- real view: camera at your own position, looking where the phone points ---------- */
 // man: the direction set by a finger on the screen ({ h, p }); ref: where the phone pointed when the finger let go
-const real = { on: false, hover: false, eye: 15, h: null, p: null, raf: 0, t: 0, ground: null, anchor: null, key: '', man: null, ref: null, touching: false };
+const real = { on: false, hover: false, eye: 15, h: null, p: null, raf: 0, t: 0, ground: null, anchor: null, key: '', man: null, ref: null, touching: false, zoom: 1 };
 const EYE_HEIGHT = 15;   // metres above the terrain model, so its coarse grid does not block the view
 const DEFAULT_FOV = 36.87, REAL_FOV = 55, REAL_FAR = 60000; // REAL_FAR: how far real view draws, metres
 // the lever on the left lifts the eye straight up from your own position (log scale); at the bottom you stand on the ground
 const HOVER_MIN = EYE_HEIGHT, HOVER_MAX = 3000, HOVER_FROM = 30; // from HOVER_FROM metres up it counts as looking from the air
 let hoverH = EYE_HEIGHT;
+// Zooming in real view is a longer lens from the same place: the field of view narrows, the camera does not move.
+const REAL_ZOOM_MAX = 8;
+function realFov() { return 2 * Math.atan(Math.tan(REAL_FOV * RAD / 2) / real.zoom) / RAD; }
+function setRealZoom(z) {
+  z = Math.max(1, Math.min(REAL_ZOOM_MAX, z));
+  if (z < 1.04) z = 1;
+  if (z === real.zoom) return;
+  real.zoom = z; real.key = '';
+  if (real.on) map.setVerticalFieldOfView(realFov());
+  const el = $('real-zoom');
+  el.hidden = !real.on || z === 1;
+  el.textContent = (z < 10 ? z.toFixed(1) : Math.round(z)) + '× 還原';
+}
 function renderReal() {
   if (!real.on) return;
   real.raf = requestAnimationFrame(renderReal);
@@ -691,7 +704,7 @@ function renderReal() {
   let pitch = Math.max(real.hover ? 5 : 25, Math.min(140, real.man ? real.man.p : real.p != null ? real.p : map.getPitch()));
   if (Math.abs(pitch - 90) < 0.1) pitch = pitch < 90 ? 89.9 : 90.1; // exactly level has no ground point under the screen centre and never finishes loading
   const eye = real.eye;
-  const key = [pos[0], pos[1], Math.round(ground), brg.toFixed(1), pitch.toFixed(1), Math.round(eye)].join();
+  const key = [pos[0], pos[1], Math.round(ground), brg.toFixed(1), pitch.toFixed(1), Math.round(eye), real.zoom.toFixed(2)].join();
   if (key === real.key) return;
   real.key = key;
   // The map "centre" is a point on the line of sight, and MapLibre's near clipping plane sits at about 1/48 of the
@@ -710,7 +723,7 @@ function renderReal() {
   // MapLibre puts the far clipping plane at a distance in proportion to the camera's height above sea level, so
   // from low ground the mountains a few kilometres away were cut off. Draw to a fixed distance instead.
   const tr = map.transform;
-  if (tr.overrideNearFarZ) { tr.overrideNearFarZ(tr.height / 50, REAL_FAR * tr.pixelsPerMeter); map.triggerRepaint(); }
+  if (tr.overrideNearFarZ) { tr.overrideNearFarZ(tr.height / 50 * real.zoom, REAL_FAR * tr.pixelsPerMeter); map.triggerRepaint(); }
 }
 // Tile detail for real view: simply by distance from the camera. MapLibre's default lowers detail sharply at
 // grazing angles, which at eye level leaves the ground around you as a smear of low-zoom tiles.
@@ -752,7 +765,7 @@ const REAL_DRAG = 1.6, REAL_GLIDE = 320, REAL_VMAX = 0.3; // REAL_VMAX: degrees 
   };
   const move = (x, y) => {
     if (!real.on || !last || !real.man) return;
-    const k = REAL_DRAG * REAL_FOV / Math.max(200, cv.clientHeight); // degrees per pixel
+    const k = REAL_DRAG * realFov() / Math.max(200, cv.clientHeight); // degrees per pixel
     const dh = -(x - last.x) * k, dp = (y - last.y) * k, now = performance.now(), dt = Math.max(1, now - last.t);
     real.man.h = ((real.man.h + dh) % 360 + 360) % 360;
     real.man.p = Math.max(real.hover ? 5 : 25, Math.min(140, real.man.p + dp));
@@ -767,10 +780,20 @@ const REAL_DRAG = 1.6, REAL_GLIDE = 320, REAL_VMAX = 0.3; // REAL_VMAX: degrees 
     }
     last = null; real.touching = false; real.ref = null;
   };
-  cv.addEventListener('touchstart', (e) => { if (e.touches.length === 1) start(e.touches[0].clientX, e.touches[0].clientY); else end(); }, { passive: true });
-  cv.addEventListener('touchmove', (e) => { if (e.touches.length === 1) move(e.touches[0].clientX, e.touches[0].clientY); }, { passive: true });
-  cv.addEventListener('touchend', (e) => { if (e.touches.length === 0) end(); }, { passive: true });
-  cv.addEventListener('touchcancel', end, { passive: true });
+  // two fingers: spread to zoom in, pinch to zoom out
+  let pinch = null;
+  const gap = (e) => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+  cv.addEventListener('touchstart', (e) => {
+    if (e.touches.length === 1) start(e.touches[0].clientX, e.touches[0].clientY);
+    else { end(); pinch = real.on && e.touches.length === 2 ? { d: Math.max(20, gap(e)), z: real.zoom } : null; }
+  }, { passive: true });
+  cv.addEventListener('touchmove', (e) => {
+    if (e.touches.length === 1 && !pinch) move(e.touches[0].clientX, e.touches[0].clientY);
+    else if (pinch && real.on && e.touches.length === 2) setRealZoom(pinch.z * gap(e) / pinch.d);
+  }, { passive: true });
+  cv.addEventListener('touchend', (e) => { if (e.touches.length === 0) { end(); pinch = null; } }, { passive: true }); // the finger left over after a pinch does not turn the view
+  cv.addEventListener('wheel', (e) => { if (real.on) setRealZoom(real.zoom * Math.exp(-e.deltaY / 400)); }, { passive: true });
+  cv.addEventListener('touchcancel', () => { end(); pinch = null; }, { passive: true });
   let lastTouch = 0; // a phone makes up mouse events after a touch: not taken twice
   cv.addEventListener('touchstart', () => { lastTouch = Date.now(); }, { passive: true });
   cv.addEventListener('mousedown', (e) => { if (e.button === 0 && Date.now() - lastTouch > 800) start(e.clientX, e.clientY); });
@@ -785,6 +808,8 @@ function setRealView(on) {
   $('b-real').classList.toggle('on', on);
   $('hover-box').hidden = !on;
   setHoverH(EYE_HEIGHT); // always start standing on the ground
+  real.zoom = 1; $('real-zoom').hidden = true;
+  for (const h of [map.touchZoomRotate, map.scrollZoom, map.doubleClickZoom, map.touchPitch]) if (h) h[on ? 'disable' : 'enable'](); // the map's own zoom would move the camera
   setTileZoomFn(on ? realTileZoom : undefined);
   document.body.classList.toggle('real', on);
   const pos = viewPos() || map.getCenter().toArray();
@@ -2258,6 +2283,7 @@ map.getContainer().addEventListener('click', (e) => {
   e.stopPropagation(); e.preventDefault();
   birdseye(true);
 }, true);
+$('real-zoom').addEventListener('click', () => setRealZoom(1));
 $('b-real').addEventListener('click', () => { ensureCompass(); ensureAudio(); startGps(); setRealView(!real.on); });
 { // height lever: drag anywhere on the track; the finger's height on the track is the value (log scale)
   const track = $('hover-track');
