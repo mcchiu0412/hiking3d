@@ -3,7 +3,7 @@
 
 // Shown on the map. major.minor.patch: 0.x while the app is still being tested; minor goes up with a new feature
 // (patch back to 0), patch with a correction only. Raise it with every release, together with the three ?v= in index.html.
-const APP_VERSION = 'v0.18.1';
+const APP_VERSION = 'v0.18.2';
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -1880,7 +1880,7 @@ $('b-mark').addEventListener('click', () => {
    place of a photo before showing it, and at the end pulls out to the whole track again. */
 const REPLAY_PHOTO_MS = 10000, REPLAY_IN_MS = 3000, REPLAY_CIRCLE_MS = 2500;
 function replayCam(t) { // t: ms of the run -> what the camera adds to "straight behind"
-  return { turn: 40 * Math.sin(t / 37000 * 2 * Math.PI), pitch: 58 + 10 * Math.sin(t / 23000 * 2 * Math.PI + 1), zoom: replay.z0 + 0.55 * Math.sin(t / 29000 * 2 * Math.PI + 2) };
+  return { turn: 40 * Math.sin(t / 37000 * 2 * Math.PI), pitch: 52 + 9 * Math.sin(t / 23000 * 2 * Math.PI + 1), zoom: replay.z0 + 0.55 * Math.sin(t / 29000 * 2 * Math.PI + 2) };
 }
 let replay = { on: false };
 const replayDot = document.createElement('div');
@@ -1929,25 +1929,30 @@ function replayView(p, b, pitch, zoom, dt) {
     const score = (a) => !replayClear(p, b + a, pitch, zoom) ? 0 : !replayClear(p, b + a, pitch, zoom, ahead) ? 1 : !replayClear(p, b + a, pitch, zoom, behind) ? 2 : 3;
     const cur = replay.swingWant || 0, sg = cur < 0 ? -1 : 1;
     let pick = 0, best = score(0);
-    if (best < 3 || (cur && replay.hold > 0)) {
-      const sc = cur ? score(cur) : best;
-      if (cur && sc >= best && (sc > best || replay.hold > 0)) { pick = cur; best = sc; }
+    if (cur) { // the side in use is kept while it shows the dot and what comes next, and for a while in any case
+      const sc = score(cur);
+      if (sc >= 2 && (replay.hold > 0 || best < 2)) { pick = cur; best = sc; }
+      else if (sc > best) { pick = cur; best = sc; }
+    }
+    if (best < 2) { // the dot or the stretch ahead is hidden: look for a better side, a small turn before a large one
       for (const a of [30, 55, 80, 110, 140, 180]) {
-        if (best === 3) break;
         for (const o of [sg * a, -sg * a]) {
           const v = score(o);
-          if (v > best) { best = v; pick = o; replay.hold = 2500; }
+          if (v > best) { best = v; pick = o; replay.hold = 5000; }
         }
+        if (best >= 2) break;
       }
     }
     replay.swingWant = pick;
+    // Rising covers what turning has not done yet: the way to the new side takes a moment, and sometimes no side is free.
+    const nowB = b + (replay.swing || 0);
     let need = 0;
-    if (!best) while (need < pitch - 12 && !replayClear(p, b + pick, pitch - need, zoom)) need += 7;
+    while (need < pitch - 12 && !replayClear(p, nowB, pitch - need, zoom)) need += 7;
     replay.liftWant = need ? need + 5 : 0;
   }
   const sw = replay.swing || 0, lf = replay.lift || 0, lw = replay.liftWant || 0;
-  replay.swing = sw + ((replay.swingWant || 0) - sw) * Math.min(1, dt / 700);
-  replay.lift = lf + (lw - lf) * Math.min(1, dt / (lw > lf ? 350 : 2500));
+  replay.swing = sw + ((replay.swingWant || 0) - sw) * Math.min(1, dt / 900);
+  replay.lift = lf + (lw - lf) * Math.min(1, dt / (lw > lf ? 250 : 2500));
   return { b: b + replay.swing, pitch: Math.max(10, pitch - replay.lift) };
 }
 function startReplay(item) {
@@ -1967,8 +1972,8 @@ function startReplay(item) {
     return { m, d: route.cum[best] };
   }).sort((a, b) => a.d - b.d);
   // Always much faster than it was walked: 15 seconds per kilometre, a short walk not under 20 seconds, and the
-  // longest track 5 minutes (the photos come on top of that).
-  const dur = Math.max(20, Math.min(300, route.total / 1000 * 15)) * 1000;
+  // longest track two and a half minutes (the photos come on top of that).
+  const dur = Math.max(20, Math.min(150, route.total / 1000 * 15)) * 1000;
   const tA = pts[0][3], tB = pts[pts.length - 1][3];
   // How near the camera flies follows the size of the track: a walk around the block is watched from close by, a
   // day in the mountains from further off. z0 is two and a half steps closer than the view that shows the whole track.
