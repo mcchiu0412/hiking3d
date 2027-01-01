@@ -31,7 +31,7 @@ const team = {
   on: false, code: '', name: store.get('teamName', ''), id: store.get('teamId', ''),
   key: null, topic: '', conns: [], members: new Map(),
   lastSent: 0, lastPos: null, trail: [], trailSent: 0, trailDirty: false, trailChunks: 0,
-  far: store.get('teamFar', 500), leadRec: false, recId: 0, track: false, leaderName: '', chat: [], shown: '', timer: 0, offlineSince: 0,
+  far: store.get('teamFar', 200), leadRec: false, recId: 0, track: false, leaderName: '', chat: [], shown: '', timer: 0, offlineSince: 0,
   role: 'mem', tname: '', created: 0, leaderId: '', leaderSeen: 0, infoT: 0, infoSent: 0, out: [], dup: new Set(),
   fresh: false, onlineAt: 0,
 };
