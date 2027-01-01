@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v87'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v88'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -643,7 +643,8 @@ function alarm() {
 }
 
 /* ---------- real view: camera at your own position, looking where the phone points ---------- */
-const real = { on: false, hover: false, eye: 15, h: null, p: null, raf: 0, t: 0, ground: null, anchor: null, key: '' };
+// man: the direction set by a finger on the screen ({ h, p }); ref: where the phone pointed when the finger let go
+const real = { on: false, hover: false, eye: 15, h: null, p: null, raf: 0, t: 0, ground: null, anchor: null, key: '', man: null, ref: null, touching: false };
 const EYE_HEIGHT = 15;   // metres above the terrain model, so its coarse grid does not block the view
 const DEFAULT_FOV = 36.87, REAL_FOV = 55, REAL_FAR = 60000; // REAL_FAR: how far real view draws, metres
 // the lever on the left lifts the eye straight up from your own position (log scale); at the bottom you stand on the ground
@@ -660,8 +661,13 @@ function renderReal() {
   // rise at once so the camera is never under the surface; settle downwards gently
   if (g != null) real.ground = real.ground == null || g > real.ground ? g : real.ground + (g - real.ground) * 0.2;
   const ground = real.ground != null ? real.ground : (!sim && fix && fix.alt != null ? fix.alt : 0);
-  const brg = real.h != null ? real.h : map.getBearing();
-  let pitch = Math.max(real.hover ? 5 : 25, Math.min(140, real.p != null ? real.p : map.getPitch()));
+  // A finger on the screen has the last word, until the phone itself is clearly turned or tilted again.
+  if (real.man && !real.touching && real.h != null) {
+    if (!real.ref) real.ref = { h: real.h, p: real.p };
+    else if (Math.abs(((real.h - real.ref.h + 540) % 360) - 180) > REAL_BACK_TURN || Math.abs(real.p - real.ref.p) > REAL_BACK_TILT) { real.man = null; real.ref = null; }
+  }
+  const brg = real.man ? real.man.h : real.h != null ? real.h : map.getBearing();
+  let pitch = Math.max(real.hover ? 5 : 25, Math.min(140, real.man ? real.man.p : real.p != null ? real.p : map.getPitch()));
   if (Math.abs(pitch - 90) < 0.1) pitch = pitch < 90 ? 89.9 : 90.1; // exactly level has no ground point under the screen centre and never finishes loading
   const eye = real.eye;
   const key = [pos[0], pos[1], Math.round(ground), brg.toFixed(1), pitch.toFixed(1), Math.round(eye)].join();
@@ -710,10 +716,38 @@ function setHoverH(h, save) {
   meEl.style.visibility = real.on && !real.hover ? 'hidden' : ''; // from the air your own position is worth seeing
   hoverLabel();
 }
+const REAL_BACK_TURN = 25, REAL_BACK_TILT = 15; // degrees the phone has to move before it takes the view back
+// Real view: a finger dragged over the screen turns the view, the scene following the finger.
+{
+  const cv = map.getCanvas();
+  let last = null;
+  const start = (x, y) => {
+    if (!real.on) return;
+    last = { x, y }; real.touching = true; real.ref = null;
+    if (!real.man) real.man = { h: map.getBearing(), p: map.getPitch() };
+  };
+  const move = (x, y) => {
+    if (!real.on || !last || !real.man) return;
+    const k = REAL_FOV / Math.max(200, cv.clientHeight); // degrees per pixel: the scene stays under the finger
+    real.man.h = ((real.man.h - (x - last.x) * k) % 360 + 360) % 360;
+    real.man.p = Math.max(real.hover ? 5 : 25, Math.min(140, real.man.p + (y - last.y) * k));
+    last = { x, y };
+  };
+  const end = () => { last = null; real.touching = false; real.ref = null; };
+  cv.addEventListener('touchstart', (e) => { if (e.touches.length === 1) start(e.touches[0].clientX, e.touches[0].clientY); else end(); }, { passive: true });
+  cv.addEventListener('touchmove', (e) => { if (e.touches.length === 1) move(e.touches[0].clientX, e.touches[0].clientY); }, { passive: true });
+  cv.addEventListener('touchend', (e) => { if (e.touches.length === 0) end(); }, { passive: true });
+  cv.addEventListener('touchcancel', end, { passive: true });
+  let lastTouch = 0; // a phone makes up mouse events after a touch: not taken twice
+  cv.addEventListener('touchstart', () => { lastTouch = Date.now(); }, { passive: true });
+  cv.addEventListener('mousedown', (e) => { if (e.button === 0 && Date.now() - lastTouch > 800) start(e.clientX, e.clientY); });
+  window.addEventListener('mousemove', (e) => { if (last && Date.now() - lastTouch > 800) move(e.clientX, e.clientY); });
+  window.addEventListener('mouseup', () => { if (last && Date.now() - lastTouch > 800) end(); });
+}
 function setRealView(on) {
   on = !!on;
   if (on === real.on) return;
-  real.on = on; real.key = '';
+  real.on = on; real.key = ''; real.man = null; real.ref = null; real.touching = false;
   if (on) setBird(false);
   $('b-real').classList.toggle('on', on);
   $('hover-box').hidden = !on;
@@ -739,9 +773,9 @@ function setRealView(on) {
     map.dragPan.disable();
     if (real.h == null) map.jumpTo({ center: pos, bearing: startBearing, pitch: 85, zoom: 15 });
     renderReal();
-    if (sim) toast('從選定的地點看出去。轉動手機可環顧四周，左側拉桿可升空看遠方。', 4000);
+    if (sim) toast('從選定的地點看出去。轉動手機或用手指拖動畫面可環顧四周，左側拉桿可升空看遠方。', 5000);
     else if (!fix) toast('尚未定位，先從畫面中心示範。可按「搜尋」指定地點，或按「定位」從你的位置看出去。', 5000);
-    else if (compassAsked) setTimeout(() => { if (real.on && real.h == null) toast('收不到指南針，無法對準手機方位。可用兩指旋轉畫面。', 5000); }, 3000);
+    else if (compassAsked) setTimeout(() => { if (real.on && real.h == null) toast('收不到指南針，無法對準手機方位。可用手指拖動畫面環顧四周。', 5000); }, 3000);
   } else {
     cancelAnimationFrame(real.raf);
     if (map.transform.clearNearFarZOverride) map.transform.clearNearFarZOverride();
