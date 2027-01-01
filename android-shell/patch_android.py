@@ -1,4 +1,4 @@
-"""Run after `npx cap add android`: location permissions and the app icon."""
+"""Run after `npx cap add android`: permissions (location, camera for scanning a team's QR code) and the app icon."""
 import glob, os, shutil, sys
 
 root = os.path.dirname(os.path.abspath(__file__))
@@ -7,11 +7,13 @@ main = os.path.join(root, 'android', 'app', 'src', 'main')
 mf = os.path.join(main, 'AndroidManifest.xml')
 s = open(mf, encoding='utf-8').read()
 add = ''
-for perm in ('ACCESS_COARSE_LOCATION', 'ACCESS_FINE_LOCATION', 'POST_NOTIFICATIONS', 'REQUEST_IGNORE_BATTERY_OPTIMIZATIONS'):
+for perm in ('ACCESS_COARSE_LOCATION', 'ACCESS_FINE_LOCATION', 'POST_NOTIFICATIONS', 'REQUEST_IGNORE_BATTERY_OPTIMIZATIONS', 'CAMERA'):
     if perm not in s:
         add += '    <uses-permission android:name="android.permission.%s" />\n' % perm
 if 'hardware.location.gps' not in s:
     add += '    <uses-feature android:name="android.hardware.location.gps" />\n'
+if 'hardware.camera' not in s:  # a phone without a camera can still install the app
+    add += '    <uses-feature android:name="android.hardware.camera" android:required="false" />\n'
 if '</manifest>' not in s:
     sys.exit('AndroidManifest.xml has no closing tag')
 open(mf, 'w', encoding='utf-8', newline='\n').write(s.replace('</manifest>', add + '</manifest>'))
