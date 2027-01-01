@@ -423,6 +423,7 @@ function renderMate(m) {
   } else m.marker.setLngLat(m.p);
   const el = m.marker.getElement(), age = Date.now() - m.t, stale = age > TEAM_STALE;
   el.classList.toggle('stale', stale);
+  el.classList.toggle('lead', m.id === team.leaderId);
   el.querySelector('.pin').style.background = stale ? '#8a8a8a' : m.color;
   el.querySelector('.pin').textContent = [...m.name][0] || '?';
   el.querySelector('.tag').textContent = m.name + (age > 90000 ? '・' + fmtAge(age) : '');
