@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v75'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v76'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -1209,10 +1209,23 @@ function exportRec() {
   const name = `track-${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
   return exportTrack(name, rec.pts);
 }
-// pts: [lon, lat, ele or null, time ms (absent for a library route)]
+// The Android app hands the GPX file to the system's share sheet (LINE, mail, Drive, ...) through two native plugins.
+const NATIVE_SHARE = !!(window.Capacitor && typeof Capacitor.nativePromise === 'function' &&
+  ['Filesystem', 'Share'].every((n) => (Capacitor.PluginHeaders || []).some((h) => h.name === n)));
+// pts: [lon, lat, ele or null, time ms (absent for a route from a file)]
 async function exportTrack(name, pts) {
   if (pts.length < 2) return;
   const file = new File([toGpx(name, pts)], name.replace(/[\\/:*?"<>|]/g, '-') + '.gpx', { type: 'application/gpx+xml' });
+  if (NATIVE_SHARE) {
+    try {
+      const w = await Capacitor.nativePromise('Filesystem', 'writeFile', { path: file.name, data: toGpx(name, pts), directory: 'CACHE', encoding: 'utf8' });
+      await Capacitor.nativePromise('Share', 'share', { title: name, files: [w.uri] });
+      return;
+    } catch (e) {
+      if (/cancel/i.test(String((e && e.message) || e))) return;
+      // anything else: fall back to the clipboard below
+    }
+  }
   if (navigator.maxTouchPoints > 0 && navigator.canShare && navigator.canShare({ files: [file] })) {
     try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === 'AbortError') return; }
   }
@@ -1471,7 +1484,7 @@ $('rec-save').addEventListener('click', async () => {
   if (rec.pts.length < 2) return;
   const d = new Date(rec.pts[0][3]);
   const name = `我的軌跡 ${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-  await addToLibrary({ name, pts: rec.pts.map((p) => [p[0], p[1], p[2]]), wpts: [] });
+  await addToLibrary({ name, pts: rec.pts.map((p) => [p[0], p[1], p[2], p[3]]), wpts: [] }); // with the times: they go into the GPX file
   const k = typeof teamSaveTrails === 'function' ? await teamSaveTrails(name.slice(5)) : 0; // the leader keeps the members' trails too
   toast(k ? `已存入「路線 → 我的路線」，連同 ${k} 位隊員的軌跡` : '已存入「路線 → 我的路線」');
 });
