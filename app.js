@@ -3,7 +3,7 @@
 
 // Shown on the map. major.minor.patch: 0.x while the app is still being tested; minor goes up with a new feature
 // (patch back to 0), patch with a correction only. Raise it with every release, together with the three ?v= in index.html.
-const APP_VERSION = 'v0.19.1';
+const APP_VERSION = 'v0.19.2';
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -793,6 +793,9 @@ const REAL_DRAG = 1.6, REAL_GLIDE = 320, REAL_VMAX = 0.3; // REAL_VMAX: degrees 
     else if (pinch && real.on && e.touches.length === 2) setRealZoom(pinch.z * gap(e) / pinch.d);
   }, { passive: true });
   cv.addEventListener('touchend', (e) => { if (e.touches.length === 0) { end(); pinch = null; } }, { passive: true }); // the finger left over after a pinch does not turn the view
+  // Without this the browser enlarges the whole page under a pinch (iPhone ignores the page's own no-zoom setting).
+  cv.addEventListener('touchmove', (e) => { if (real.on && e.cancelable) e.preventDefault(); }, { passive: false });
+  for (const t of ['gesturestart', 'gesturechange']) document.addEventListener(t, (e) => e.preventDefault(), { passive: false }); // iPhone: no page zoom from the buttons or panels either
   cv.addEventListener('wheel', (e) => { if (real.on) setRealZoom(real.zoom * Math.exp(-e.deltaY / 400)); }, { passive: true });
   cv.addEventListener('touchcancel', () => { end(); pinch = null; }, { passive: true });
   let lastTouch = 0; // a phone makes up mouse events after a touch: not taken twice
