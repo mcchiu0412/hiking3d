@@ -3,7 +3,7 @@
 
 // Shown on the map. major.minor.patch: 0.x while the app is still being tested; minor goes up with a new feature
 // (patch back to 0), patch with a correction only. Raise it with every release, together with the three ?v= in index.html.
-const APP_VERSION = 'v0.17.0';
+const APP_VERSION = 'v0.17.1';
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -1306,7 +1306,9 @@ function renderRec(lineChanged) {
   const np = rec.photos.length;
   $('rec-export').disabled = n < 2; $('rec-save').disabled = n < 2; $('rec-clear').disabled = n === 0 && !np;
   $('rec-kmz').hidden = !np; $('rec-kmz').textContent = `匯出 KMZ（含 ${np} 張照片）`;
-  $('b-photo').hidden = !rec.on; // photos belong to a recording: the button is there only while one runs
+  const bp = $('b-photo');
+  if (bp.hidden && rec.on) { bp.classList.remove('hint'); void bp.offsetWidth; bp.classList.add('hint'); } // it has just appeared: a few pulses draw the eye to it
+  bp.hidden = !rec.on; // photos belong to a recording: the button is there only while one runs
   $('tab-rec').classList.toggle('live', rec.on);
   $('tab-rec').textContent = rec.on ? '● 記錄中' : '記錄';
   if (lineChanged && map.getSource('rec')) {
@@ -1790,7 +1792,7 @@ $('rec-kmz').addEventListener('click', () => exportKmz(recName(), rec.pts, rec.p
    place of a photo before showing it, and at the end pulls out to the whole track again. */
 const REPLAY_PHOTO_MS = 10000, REPLAY_IN_MS = 3000, REPLAY_CIRCLE_MS = 2500;
 function replayCam(t) { // t: ms of the run -> what the camera adds to "straight behind"
-  return { turn: 40 * Math.sin(t / 37000 * 2 * Math.PI), pitch: 58 + 10 * Math.sin(t / 23000 * 2 * Math.PI + 1), zoom: 15.1 + 0.55 * Math.sin(t / 29000 * 2 * Math.PI + 2) };
+  return { turn: 40 * Math.sin(t / 37000 * 2 * Math.PI), pitch: 58 + 10 * Math.sin(t / 23000 * 2 * Math.PI + 1), zoom: replay.z0 + 0.55 * Math.sin(t / 29000 * 2 * Math.PI + 2) };
 }
 let replay = { on: false };
 const replayDot = document.createElement('div');
@@ -1821,9 +1823,15 @@ function startReplay(item) {
   }).sort((a, b) => a.d - b.d);
   // a short walk takes three quarters of a minute, a long one four minutes at most
   const dur = Math.max(45, Math.min(240, route.total / 1000 * 12)) * 1000;
-  const p0 = replayPos(0), q0 = replayPos(Math.min(route.total, 150)), c0 = replayCam(0);
+  // How near the camera flies follows the size of the track: a walk around the block is watched from close by, a
+  // day in the mountains from further off. z0 is two steps closer than the view that shows the whole track.
+  const bb = routeBounds(0), fit = map.cameraForBounds([[bb.w, bb.s], [bb.e, bb.n]], { padding: 40 });
+  const z0 = Math.max(15.1, Math.min(19, ((fit && fit.zoom) || 13) + 2));
+  const look = Math.max(12, Math.min(150, route.total / 12)); // how far ahead the camera looks to find its direction
+  replay = { on: false, z0 };
+  const p0 = replayPos(0), q0 = replayPos(Math.min(route.total, look)), c0 = replayCam(0);
   const brg0 = bearing(p0, q0) || 0;
-  replay = { on: true, paused: false, d: 0, dur, last: performance.now(), brg: brg0, t: 0, startAt: performance.now() + REPLAY_IN_MS + 200, stops, si: 0, show: null, circle: null, raf: 0 };
+  replay = { on: true, z0, look, paused: false, d: 0, dur, last: performance.now(), brg: brg0, t: 0, startAt: performance.now() + REPLAY_IN_MS + 200, stops, si: 0, show: null, circle: null, raf: 0 };
   replayMarker.setLngLat(p0).addTo(map);
   // opening: from the whole track (selectRoute has just framed it) down to the start
   map.flyTo({ center: p0, bearing: brg0 + c0.turn, pitch: c0.pitch, zoom: c0.zoom, duration: REPLAY_IN_MS, essential: true });
@@ -1873,8 +1881,8 @@ function replayFrame(now) {
   const st = replay.stops[replay.si];
   if (st && d >= st.d) { d = Math.max(replay.d, st.d); replay.si++; }
   replay.d = d;
-  const p = replayPos(d), q = replayPos(Math.min(total, d + 150));
-  const want = dist(p, q) > 5 ? bearing(p, q) : replay.brg;
+  const p = replayPos(d), q = replayPos(Math.min(total, d + replay.look));
+  const want = dist(p, q) > replay.look / 6 ? bearing(p, q) : replay.brg;
   replay.brg = (replay.brg + (((want - replay.brg + 540) % 360) - 180) * Math.min(1, dt / 1200) + 360) % 360; // turns are followed gently
   let b = replay.brg + cam.turn, pi = cam.pitch, zo = cam.zoom;
   const ea = replay.ease; // after a photo: back from the circling view to the moving one without a jump

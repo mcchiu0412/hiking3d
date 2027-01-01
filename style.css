@@ -242,6 +242,13 @@ body.real .maplibregl-ctrl-scale { display: none; } /* a scale bar means nothing
 #scan video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 #scan p { position: relative; margin: 0 0 14px; color: #fff; font-size: calc(16px * var(--fs)); text-shadow: 0 1px 3px #000; }
 #scan .btn { position: relative; min-width: 120px; }
+/* the photo button when it appears with a recording: it swells and sends out rings a few times */
+#side #b-photo.hint { animation: photoHint 1.1s ease-in-out 8; }
+@keyframes photoHint {
+  0% { transform: scale(1); box-shadow: 0 1px 6px rgba(0,0,0,.35), 0 0 0 0 rgba(255,109,0,.85); background: #fff; color: #1f6f54; }
+  45% { transform: scale(1.22); background: #ff6d00; color: #fff; }
+  100% { transform: scale(1); box-shadow: 0 1px 6px rgba(0,0,0,.35), 0 0 0 22px rgba(255,109,0,0); background: #fff; color: #1f6f54; }
+}
 /* photos on the trail */
 .pmk {
   width: calc(30px * var(--fs)); height: calc(30px * var(--fs)); border-radius: 50%; background: #fff; border: 2px solid #111; cursor: pointer;
