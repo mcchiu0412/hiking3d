@@ -804,8 +804,8 @@ async function teamInvite() {
   const init = async () => {
     if (!map.getSource('team')) {
       map.addSource('team', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-      map.addLayer({ id: 'team-case', type: 'line', source: 'team', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#fff', 'line-width': 5, 'line-opacity': 0.7 } });
-      map.addLayer({ id: 'team', type: 'line', source: 'team', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': 2.5, 'line-dasharray': [2, 1.5] } });
+      map.addLayer({ id: 'team-case', type: 'line', source: 'team', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#fff', 'line-width': 9, 'line-opacity': 0.85 } }); // as wide as my own recorded trail
+      map.addLayer({ id: 'team', type: 'line', source: 'team', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': 5.5, 'line-dasharray': [2, 1.5] } });
     }
     const saved = store.get('team', null);
     if (saved && validCode(saved.code) && saved.name) {
