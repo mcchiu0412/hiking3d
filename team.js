@@ -153,7 +153,7 @@ function teamPublish(sub, bytes, retain) {
 // o: { role: 'lead' | 'mem', tname, created, leaderId, leaderSeen, out, fresh }; fresh: a code just typed in, to be checked
 async function teamJoin(code, name, o) {
   code = cleanCode(code); name = String(name || '').trim().slice(0, 12);
-  if (!name) { toast('請先輸入暱稱'); $('team-name').focus(); return false; }
+  if (!name) { toast('請先到「設定」填寫暱稱'); return false; }
   if (!validCode(code)) { toast('隊伍代碼應為 6 碼（不含 0、1、O、I、L）'); return false; }
   if (!window.isSecureContext || !crypto.subtle) { toast('這支手機無法使用隊伍功能'); return false; }
   if (team.on) await teamLeave(true, false);
@@ -417,12 +417,7 @@ function renderTeam() {
   tab.textContent = team.on ? `隊伍 ${n + 1} 人` : '隊伍';
   tab.classList.toggle('team-on', team.on);
   $('team-off').hidden = team.on; $('team-on').hidden = !team.on;
-  if (!team.on) {
-    const set = store.get('teamNameSet', false) && !!team.name;
-    if (set || !$('team-name').value) $('team-name').value = team.name;
-    $('team-name').readOnly = set; $('team-name').classList.toggle('fixed', set);
-    return;
-  }
+  if (!team.on) return;
   const lead = team.role === 'lead';
   $('team-title').textContent = team.tname || '隊伍';
   $('team-role').textContent = lead ? '隊長' : '隊員';
@@ -483,17 +478,23 @@ async function teamInvite() {
 
 /* ---------- wiring ---------- */
 {
-  $('team-name').value = team.name;
+  $('set-name').value = team.name;
   $('team-far').value = String(team.far);
   $('team-trails').checked = team.showTrails;
-  // The nickname is the person's name among hikers: once used it stays. (Kept on this phone; there is no account yet.)
+  // The nickname is set on the settings sheet only; the team sheet just uses it.
   const nick = () => {
-    if (store.get('teamNameSet', false) && team.name) return team.name;
-    const n = $('team-name').value.trim().slice(0, 12);
-    if (!n) { toast('請先輸入暱稱'); $('team-name').focus(); return ''; }
-    return confirm(`暱稱設定後不能更改。確定使用「${n}」？`) ? n : '';
+    if (team.name) return team.name;
+    toast('請先填寫暱稱'); openSheet('layers'); $('set-name').focus();
+    return '';
   };
-  const nickDone = () => { store.set('teamNameSet', true); renderTeam(); };
+  const nickDone = () => {};
+  $('set-name').addEventListener('change', () => {
+    const n = $('set-name').value.trim().slice(0, 12);
+    if (!n || n === team.name) { $('set-name').value = team.name; return; }
+    if (team.on && [...team.members.values()].some((m) => m.name === n)) { toast(`隊伍裡已經有人叫「${n}」`); $('set-name').value = team.name; return; }
+    team.name = n; $('set-name').value = n; store.set('teamName', n);
+    if (team.on) { teamSave(); teamSend(true); renderTeam(); }
+  });
   $('team-create').addEventListener('click', async () => {
     ensureAudio();
     const tname = $('team-tname').value.trim();
