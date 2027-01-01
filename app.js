@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v66'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v67'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -1447,7 +1447,8 @@ $('rec-save').addEventListener('click', async () => {
   const d = new Date(rec.pts[0][3]);
   const name = `我的軌跡 ${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   await addToLibrary({ name, pts: rec.pts.map((p) => [p[0], p[1], p[2]]), wpts: [] });
-  toast('已存入「路線 → 我的路線」');
+  const k = typeof teamSaveTrails === 'function' ? await teamSaveTrails(name.slice(5)) : 0; // the leader keeps the members' trails too
+  toast(k ? `已存入「路線 → 我的路線」，連同 ${k} 位隊員的軌跡` : '已存入「路線 → 我的路線」');
 });
 
 // Android pauses apps with the screen off unless they are exempt from battery saving. Inside the Android app the
@@ -1468,11 +1469,13 @@ $('rec-toggle').addEventListener('click', () => {
   rec.on = !rec.on;
   if (rec.on) { askBatteryExempt(); ensureCompass(); ensureAudio(); startGps(); if (!follow) setFollow(1); }
   setWake(); saveRec(); renderRec(true);
+  if (typeof teamRecChanged === 'function') teamRecChanged(false); // the leader recording is what makes the members' trails be kept
 });
 $('rec-export').addEventListener('click', exportRec);
 $('rec-clear').addEventListener('click', () => {
   if (!confirm('清除已記錄的軌跡？尚未匯出的資料會消失。')) return;
   rec = { on: false, pts: [], dist: 0 }; setWake(); saveRec(); renderRec(true);
+  if (typeof teamRecChanged === 'function') teamRecChanged(true);
 });
 
 $('dl-view').addEventListener('click', () => { const b = map.getBounds(); download({ w: b.getWest(), e: b.getEast(), s: b.getSouth(), n: b.getNorth() }); });
