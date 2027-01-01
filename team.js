@@ -44,7 +44,9 @@ function randomCode(n) {
   return s;
 }
 function cleanCode(s) { return String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
-function validCode(s) { return s.length === 6 && [...s].every((ch) => TEAM_ALPHA.includes(ch)); }
+// Team codes are six digits. A team saved before v66 may still have a code with letters, so those stay valid.
+function validCode(s) { return /^\d{6}$/.test(s) || (s.length === 6 && [...s].every((ch) => TEAM_ALPHA.includes(ch))); }
+function digitCode() { return String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0'); }
 function teamColor(id) { let h = 0; for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return TEAM_COLORS[h % TEAM_COLORS.length]; }
 
 /* ---------- encryption ---------- */
@@ -154,7 +156,7 @@ function teamPublish(sub, bytes, retain) {
 async function teamJoin(code, name, o) {
   code = cleanCode(code); name = String(name || '').trim().slice(0, 12);
   if (!name) { toast('請先到「設定」填寫暱稱'); return false; }
-  if (!validCode(code)) { toast('隊伍代碼應為 6 碼（不含 0、1、O、I、L）'); return false; }
+  if (!validCode(code)) { toast('隊伍代碼是 6 個數字'); return false; }
   if (!window.isSecureContext || !crypto.subtle) { toast('這支手機無法使用隊伍功能'); return false; }
   if (team.on) await teamLeave(true, false);
   $('team-join').disabled = $('team-create').disabled = true;
@@ -500,15 +502,15 @@ async function teamInvite() {
     const tname = $('team-tname').value.trim();
     if (!tname) { toast('請先輸入隊名'); $('team-tname').focus(); return; }
     const n = nick();
-    if (n && await teamJoin(randomCode(6), n, { role: 'lead', tname })) { nickDone(); toast('隊伍已建立，你是隊長。按「邀請隊友」把代碼傳給山友。', 6000); }
+    if (n && await teamJoin(digitCode(), n, { role: 'lead', tname })) { nickDone(); toast('隊伍已建立，你是隊長。按「邀請隊友」把代碼傳給山友。', 6000); }
   });
   $('team-join').addEventListener('click', async () => {
     ensureAudio();
-    if (!validCode(cleanCode($('team-code').value))) { toast('隊伍代碼應為 6 碼（不含 0、1、O、I、L）'); return; }
+    if (!/^\d{6}$/.test($('team-code').value)) { toast('隊伍代碼是 6 個數字'); return; }
     const n = nick();
     if (n && await teamJoin($('team-code').value, n, { role: 'mem', fresh: true })) { nickDone(); toast('正在加入隊伍…', 3000); }
   });
-  $('team-code').addEventListener('input', () => { $('team-code').value = cleanCode($('team-code').value).slice(0, 6); });
+  $('team-code').addEventListener('input', () => { $('team-code').value = $('team-code').value.replace(/\D/g, '').slice(0, 6); });
   $('team-invite').addEventListener('click', teamInvite);
   $('team-leave').addEventListener('click', () => {
     const lead = team.role === 'lead';
