@@ -31,7 +31,7 @@ const team = {
   on: false, code: '', name: store.get('teamName', ''), id: store.get('teamId', ''),
   key: null, topic: '', conns: [], members: new Map(),
   lastSent: 0, lastPos: null, trail: [], trailSent: 0, trailDirty: false, trailChunks: 0,
-  far: store.get('teamFar', 500), leadRec: false, recId: 0, track: false, shown: '', timer: 0, offlineSince: 0,
+  far: store.get('teamFar', 500), leadRec: false, recId: 0, track: false, chat: [], shown: '', timer: 0, offlineSince: 0,
   role: 'mem', tname: '', created: 0, leaderId: '', leaderSeen: 0, infoT: 0, infoSent: 0, out: [], dup: new Set(),
   fresh: false, onlineAt: 0,
 };
@@ -177,6 +177,8 @@ async function teamJoin(code, name, o) {
   team.out = Array.isArray(o.out) ? o.out.slice(0, 100) : [];
   team.fresh = !!o.fresh && team.role !== 'lead'; team.onlineAt = 0; team.infoT = 0; team.infoSent = 0; team.dup.clear();
   team.members.clear(); team.lastSent = 0; team.lastPos = null; team.trail = []; team.trailSent = 0; team.trailDirty = false; team.trailChunks = 0; team.offlineSince = 0; team.leadRec = false; team.recId = +o.recId || 0; team.track = !!o.track; team.shown = '';
+  const said = store.get('teamChat', null); // the messages of this team, kept on the phone
+  team.chat = said && said.code === code && Array.isArray(said.list) ? said.list : [];
   const kept = store.get('teamTrail', null); // my trail of this recording survives the app being closed
   if (team.recId && kept && kept.rs === team.recId && Array.isArray(kept.tr)) { team.trail = kept.tr; team.trailDirty = true; }
   store.set('teamName', name); teamSave();
@@ -184,7 +186,7 @@ async function teamJoin(code, name, o) {
   clearInterval(team.timer);
   team.timer = setInterval(teamTick, 5000);
   startGps(); setWake();
-  renderTeam();
+  renderTeam(); renderChat();
   return true;
 }
 // end: the leader ends the team for everybody
@@ -193,7 +195,7 @@ async function teamLeave(quiet, end) {
   try {
     if (team.role === 'lead' && end) await teamSendInfo(true);
     teamPublish('p', await teamSeal({ id: team.id, bye: 1, t: Date.now() }), false);
-    teamPublish('p', new Uint8Array(0), true); teamClearTrail(); // remove what the relay keeps
+    teamPublish('p', new Uint8Array(0), true); teamPublish('c', new Uint8Array(0), true); teamClearTrail(); // remove what the relay keeps
   } catch (e) { /* offline: the others will see us go grey */ }
   const conns = team.conns;
   setTimeout(() => conns.forEach((c) => c.close()), 800); // let the goodbye out first
@@ -201,7 +203,7 @@ async function teamLeave(quiet, end) {
   for (const m of team.members.values()) if (m.marker) m.marker.remove();
   team.members.clear();
   team.on = false; team.conns = []; team.key = null;
-  store.del('team');
+  store.del('team'); store.del('teamChat'); team.chat = [];
   setWake();
   renderTeam(); renderTeamTrails();
   if (!quiet) toast(end ? '隊伍已解散。' : '已離開隊伍，不再分享你的位置。');
@@ -217,7 +219,7 @@ function teamNetChanged() {
   if (teamOnline()) {
     if (team.trail.length) { team.trailChunks = 0; team.trailDirty = true; } // a relay that was away has missed pieces: all again
     team.offlineSince = 0; if (!team.onlineAt) team.onlineAt = Date.now();
-    teamSendInfo(false); teamSend(true);
+    teamSendInfo(false); teamSend(true); teamChatPublish();
   } else if (!team.offlineSince) team.offlineSince = Date.now();
   renderTeam();
 }
@@ -367,7 +369,9 @@ async function teamReceive(topic, bytes) {
     renderTeam(); renderTeamTrails();
     return;
   }
-  if (now - msg.t > TEAM_FORGET || team.out.includes(id)) return;
+  if (team.out.includes(id)) return;
+  if (kind === 'c') { teamChatReceive(id, msg); return; } // messages stay, however old: a team may be set up days before the trip
+  if (now - msg.t > TEAM_FORGET) return;
   let m = team.members.get(id);
   const piece = /^t\d+$/.test(kind);
   if (kind !== 'p' && !piece) return;
@@ -414,6 +418,73 @@ async function teamReceive(topic, bytes) {
   }
   if (fresh) toast(`${m.name} 加入了隊伍`);
   renderMate(m); renderTeam(); renderTeamTrails(); teamCheck();
+}
+
+/* ---------- messages ----------
+   The relay keeps one message per topic, so everybody publishes the list of their own latest messages, kept by the
+   relay: whoever comes online later still gets them. team.chat: [{ id, n, t, s }] in order of time. */
+const TEAM_CHAT_MINE = 20, TEAM_CHAT_KEEP = 100, TEAM_CHAT_LEN = 100;
+function teamChatKeep() {
+  team.chat.sort((a, b) => a.t - b.t);
+  if (team.chat.length > TEAM_CHAT_KEEP) team.chat.splice(0, team.chat.length - TEAM_CHAT_KEEP);
+  store.set('teamChat', { code: team.code, list: team.chat });
+  renderChat();
+}
+async function teamChatPublish() {
+  if (!team.on || !teamOnline()) return;
+  const mine = team.chat.filter((c) => c.id === team.id).slice(-TEAM_CHAT_MINE).map((c) => [c.t, c.s]);
+  if (mine.length) teamPublish('c', await teamSeal({ id: team.id, n: team.name, t: Date.now(), cs: mine }), true);
+}
+function teamChatSend(text) {
+  const s = String(text || '').trim().slice(0, TEAM_CHAT_LEN);
+  if (!s || !team.on) return false;
+  team.chat.push({ id: team.id, n: team.name, t: Date.now(), s });
+  teamChatKeep(); teamChatPublish();
+  if (!teamOnline()) toast('目前沒有網路，恢復連線後會送出。', 5000);
+  return true;
+}
+function teamChatReceive(id, msg) {
+  if (!Array.isArray(msg.cs)) return;
+  const name = typeof msg.n === 'string' && msg.n.trim() ? msg.n.trim().slice(0, 12) : '隊友';
+  const now = Date.now();
+  let fresh = null, added = false;
+  for (const c of msg.cs.slice(-TEAM_CHAT_MINE)) {
+    if (!Array.isArray(c) || typeof c[0] !== 'number' || typeof c[1] !== 'string' || !c[1].trim()) continue;
+    if (team.chat.some((x) => x.id === id && x.t === c[0])) continue;
+    const it = { id, n: name, t: c[0], s: c[1].trim().slice(0, TEAM_CHAT_LEN) };
+    team.chat.push(it); added = true;
+    if (now - it.t < 600000) fresh = it; // an old message met again is no news
+  }
+  if (!added) return;
+  teamChatKeep();
+  if (fresh) { teamDing(); toast(`${fresh.n}：${fresh.s}`, 8000); }
+}
+function teamDing() {
+  if (navigator.vibrate) navigator.vibrate(150);
+  if (!audioCtx) return;
+  try {
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.frequency.value = 660; g.gain.value = 0.2;
+    o.connect(g); g.connect(audioCtx.destination);
+    o.start(); o.stop(audioCtx.currentTime + 0.15);
+  } catch (e) { /* ignore */ }
+}
+function renderChat() {
+  const box = $('team-chat');
+  box.textContent = '';
+  const today = new Date().toDateString(), z = (v) => String(v).padStart(2, '0');
+  for (const c of team.chat) {
+    const d = new Date(c.t), p = document.createElement('p');
+    if (c.id === team.id) p.className = 'mine';
+    const tm = document.createElement('time');
+    tm.textContent = (d.toDateString() === today ? '' : `${d.getMonth() + 1}/${d.getDate()} `) + `${z(d.getHours())}:${z(d.getMinutes())}`;
+    const b = document.createElement('b');
+    b.textContent = c.id === team.id ? '我' : c.n;
+    p.append(tm, b, document.createTextNode(c.s));
+    box.append(p);
+  }
+  box.hidden = !team.chat.length;
+  box.scrollTop = box.scrollHeight;
 }
 
 /* ---------- reminders ---------- */
@@ -672,6 +743,10 @@ async function teamInvite() {
     team.lastSent = 0; teamSendInfo(false); teamSend(true);
     renderTeam(); renderTeamTrails();
     toast(team.track ? '已開始追蹤，隊員會收到通知。' : '已停止追蹤，不再分享位置。', 6000);
+  });
+  $('team-say').addEventListener('submit', (e) => {
+    e.preventDefault(); ensureAudio();
+    if (teamChatSend($('team-msg').value)) $('team-msg').value = '';
   });
   $('team-keep').addEventListener('click', async () => {
     const d = new Date(), z = (v) => String(v).padStart(2, '0');

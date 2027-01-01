@@ -239,3 +239,11 @@ body.real .maplibregl-ctrl-scale { display: none; } /* a scale bar means nothing
 #scan .btn { position: relative; min-width: 120px; }
 #team-state { margin: 4px 0 2px; font-size: 13.5px; color: #8a5a00; }
 #team-state.ok { color: #1f6f54; font-weight: 700; }
+/* team: messages */
+#team-chat { max-height: 168px; overflow-y: auto; border: 1px solid #d5dfd9; border-radius: 10px; padding: 6px 10px; margin: 8px 0 6px; font-size: 14.5px; overflow-wrap: anywhere; }
+#team-chat p { margin: 4px 0; }
+#team-chat time { color: #6b7a72; font-size: 12px; margin-right: 6px; }
+#team-chat b { margin-right: 6px; }
+#team-chat .mine b { color: #1f6f54; }
+#team-say { display: flex; gap: 8px; margin: 6px 0 10px; }
+#team-say input { flex: 1; min-width: 0; font: inherit; padding: 9px 10px; border-radius: 8px; border: 1px solid #b9c6bf; }

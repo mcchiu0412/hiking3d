@@ -22,7 +22,7 @@
 <link rel="apple-touch-icon" href="icons/yushan-180.png">
 <link rel="icon" href="icons/yushan-192.png">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=78">
+<link rel="stylesheet" href="style.css?v=79">
 </head>
 <body>
 <header id="stats">
@@ -122,6 +122,8 @@
       <div class="btns"><button class="btn primary" id="team-invite" type="button">邀請隊友</button><button class="btn primary" id="team-track" type="button" hidden>追蹤隊員位置</button></div>
       <div id="team-qr" hidden></div>
       <div id="team-list"></div>
+      <div id="team-chat" hidden></div>
+      <form id="team-say"><input id="team-msg" type="text" maxlength="100" placeholder="留言給隊友" autocomplete="off" enterkeyhint="send"><button class="btn primary" type="submit">送出</button></form>
       <label class="field">脫隊提醒距離
         <select id="team-far">
           <option value="0">不提醒</option>
@@ -204,7 +206,7 @@
 </nav>
 
 <script src="vendor/maplibre-gl.js"></script>
-<script src="app.js?v=78"></script>
-<script src="team.js?v=78"></script>
+<script src="app.js?v=79"></script>
+<script src="team.js?v=79"></script>
 </body>
 </html>
