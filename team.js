@@ -22,12 +22,15 @@ const TEAM_SILENT = 10 * 60000;      // "has not reported" reminder
 const TEAM_FORGET = 12 * 3600000;    // leftovers of an old outing are ignored
 const TEAM_EXPIRE = 14 * 86400000;   // a team whose leader has not opened the app for this long is over
 const TEAM_INFO_EVERY = 3600000, TEAM_FIND_MS = 9000;
-const TEAM_SEND_MIN = 10000, TEAM_SEND_MAX = 60000, TEAM_TRAIL_EVERY = 120000, TEAM_TRAIL_MAX = 200;
+const TEAM_SEND_MIN = 10000, TEAM_SEND_MAX = 60000, TEAM_TRAIL_EVERY = 120000;
+// A trail goes out in pieces of TEAM_CHUNK points, each under its own topic (t0, t1, ...) and kept by the relay. A full
+// piece is sent once, only the last, growing one again and again: small messages, and nothing is thinned out.
+const TEAM_CHUNK = 100, TEAM_CHUNKS_MAX = 300;
 
 const team = {
   on: false, code: '', name: store.get('teamName', ''), id: store.get('teamId', ''),
   key: null, topic: '', conns: [], members: new Map(),
-  lastSent: 0, lastPos: null, trail: [], trailSent: 0, trailDirty: false,
+  lastSent: 0, lastPos: null, trail: [], trailSent: 0, trailDirty: false, trailChunks: 0,
   far: store.get('teamFar', 500), leadRec: false, recId: 0, shown: '', timer: 0, offlineSince: 0,
   role: 'mem', tname: '', created: 0, leaderId: '', leaderSeen: 0, infoT: 0, infoSent: 0, out: [], dup: new Set(),
   fresh: false, onlineAt: 0,
@@ -173,7 +176,7 @@ async function teamJoin(code, name, o) {
   team.leaderSeen = team.role === 'lead' ? now : (o.leaderSeen || now); // the leader opening the app is what keeps a team alive
   team.out = Array.isArray(o.out) ? o.out.slice(0, 100) : [];
   team.fresh = !!o.fresh && team.role === 'mem'; team.onlineAt = 0; team.infoT = 0; team.infoSent = 0; team.dup.clear();
-  team.members.clear(); team.lastSent = 0; team.lastPos = null; team.trail = []; team.trailSent = 0; team.trailDirty = false; team.offlineSince = 0; team.leadRec = false; team.recId = +o.recId || 0; team.shown = '';
+  team.members.clear(); team.lastSent = 0; team.lastPos = null; team.trail = []; team.trailSent = 0; team.trailDirty = false; team.trailChunks = 0; team.offlineSince = 0; team.leadRec = false; team.recId = +o.recId || 0; team.shown = '';
   const kept = store.get('teamTrail', null); // my trail of this recording survives the app being closed
   if (team.recId && kept && kept.rs === team.recId && Array.isArray(kept.tr)) { team.trail = kept.tr; team.trailDirty = true; }
   store.set('teamName', name); teamSave();
@@ -190,7 +193,7 @@ async function teamLeave(quiet, end) {
   try {
     if (team.role === 'lead' && end) await teamSendInfo(true);
     teamPublish('p', await teamSeal({ id: team.id, bye: 1, t: Date.now() }), false);
-    teamPublish('p', new Uint8Array(0), true); teamPublish('t', new Uint8Array(0), true); // remove what the relay keeps
+    teamPublish('p', new Uint8Array(0), true); teamClearTrail(); // remove what the relay keeps
   } catch (e) { /* offline: the others will see us go grey */ }
   const conns = team.conns;
   setTimeout(() => conns.forEach((c) => c.close()), 800); // let the goodbye out first
@@ -203,9 +206,16 @@ async function teamLeave(quiet, end) {
   renderTeam(); renderTeamTrails();
   if (!quiet) toast(end ? '隊伍已解散。' : '已離開隊伍，不再分享你的位置。');
 }
+// Take my trail pieces off the relay.
+function teamClearTrail() {
+  const n = Math.ceil(team.trail.length / TEAM_CHUNK);
+  for (let k = 0; k < n; k++) teamPublish('t' + k, new Uint8Array(0), true);
+  teamPublish('t', new Uint8Array(0), true); // what a version before v68 left
+}
 function teamNetChanged() {
   if (!team.on) return;
   if (teamOnline()) {
+    if (team.trail.length) { team.trailChunks = 0; team.trailDirty = true; } // a relay that was away has missed pieces: all again
     team.offlineSince = 0; if (!team.onlineAt) team.onlineAt = Date.now();
     teamSendInfo(false); teamSend(true);
   } else if (!team.offlineSince) team.offlineSince = Date.now();
@@ -224,7 +234,7 @@ function teamRecChanged(cleared) {
   if (!team.on || team.role !== 'lead') return;
   if (cleared) {
     team.recId = 0;
-    for (const m of team.members.values()) { m.base = []; m.live = []; m.baseT = 0; }
+    for (const m of team.members.values()) { m.base = []; m.chunks.clear(); m.live = []; m.baseT = 0; }
     renderTeamTrails();
   }
   teamSendInfo(false);
@@ -259,9 +269,12 @@ async function teamSend(force) {
   if (team.trailDirty && (force || now - team.trailSent >= TEAM_TRAIL_EVERY)) {
     team.trailSent = now; team.trailDirty = false;
     store.set('teamTrail', { rs: team.recId, tr: team.trail });
-    const k = Math.ceil(team.trail.length / TEAM_TRAIL_MAX);
-    const tr = team.trail.filter((q, i) => i % k === 0 || i === team.trail.length - 1);
-    teamPublish('t', await teamSeal({ id: team.id, t: now, tr, rs: team.recId }), true);
+    const tr = team.trail.slice(), full = Math.floor(tr.length / TEAM_CHUNK), rs = team.recId;
+    for (let k = team.trailChunks; k <= full; k++) {
+      const part = tr.slice(k * TEAM_CHUNK, (k + 1) * TEAM_CHUNK);
+      if (part.length) teamPublish('t' + k, await teamSeal({ id: team.id, t: now, k, tr: part, rs }), true);
+    }
+    if (team.on && rs === team.recId) team.trailChunks = full;
   }
 }
 function teamTick() {
@@ -275,7 +288,7 @@ function teamTick() {
   }
   if (team.leadRec && fix && fix.acc <= 50) { // my own trail, for the leader, while the leader is recording
     const last = team.trail[team.trail.length - 1];
-    if (!last || dist(last, fix.p) >= 15) { team.trail.push([+fix.p[0].toFixed(5), +fix.p[1].toFixed(5)]); team.trailDirty = true; }
+    if ((!last || dist(last, fix.p) >= 15) && team.trail.length < TEAM_CHUNK * TEAM_CHUNKS_MAX) { team.trail.push([+fix.p[0].toFixed(5), +fix.p[1].toFixed(5)]); team.trailDirty = true; }
   }
   teamSend(false);
   teamCheck();
@@ -318,7 +331,7 @@ async function teamReceive(topic, bytes) {
     if (team.out.includes(team.id)) { await teamLeave(true, false); toast('你已被隊長移出隊伍。', 8000); return; }
     team.leaderSeen = msg.t; teamSave();
     const rs = +msg.rs || 0;
-    if (rs !== team.recId) { team.recId = rs; team.trail = []; team.trailDirty = false; } // a new recording starts a new trail
+    if (rs !== team.recId) { teamClearTrail(); team.recId = rs; team.trail = []; team.trailDirty = false; team.trailChunks = 0; store.del('teamTrail'); } // a new recording starts a new trail
     team.leadRec = !!msg.rec; teamSave();
     if (wasFresh) toast(`已加入隊伍「${team.tname}」，開始分享位置。`, 5000);
     for (const o of [...team.members.values()]) if (team.out.includes(o.id)) teamDrop(o);
@@ -327,20 +340,25 @@ async function teamReceive(topic, bytes) {
   }
   if (now - msg.t > TEAM_FORGET || team.out.includes(id)) return;
   let m = team.members.get(id);
-  if (kind === 't' && (!m || team.role !== 'lead')) return; // trails are for the leader; a trail alone does not make a member: wait for the position report
+  const piece = /^t\d+$/.test(kind);
+  if (kind !== 'p' && !piece) return;
+  if (piece && (!m || team.role !== 'lead')) return; // trails are for the leader; a trail alone does not make a member: wait for the position report
   if (msg.bye) {
     if (m && msg.t >= m.t) { if (m.marker) m.marker.remove(); team.members.delete(id); toast(`${m.name} 已離開隊伍`); renderTeam(); renderTeamTrails(); }
     return;
   }
   if (!m) {
-    m = { id, name: '隊友', color: teamColor(id), t: 0, p: null, e: null, a: null, base: [], live: [], baseT: 0, far: false, silent: false, marker: null, isNew: true };
+    m = { id, name: '隊友', color: teamColor(id), t: 0, p: null, e: null, a: null, base: [], chunks: new Map(), live: [], baseT: 0, far: false, silent: false, marker: null, isNew: true };
     team.members.set(id, m);
   }
-  if (kind === 't') {
-    if (msg.t <= m.baseT || !Array.isArray(msg.tr) || !team.recId || msg.rs !== team.recId) return; // of an earlier recording
-    m.baseT = msg.t;
-    m.base = msg.tr.filter((q) => Array.isArray(q) && isFinite(q[0]) && isFinite(q[1])).slice(0, TEAM_TRAIL_MAX + 1).map((q) => [+q[0], +q[1]]);
-    m.live = m.live.filter((q) => q[2] > msg.t);
+  if (piece) {
+    const k = +kind.slice(1), had = m.chunks.get(k);
+    if (k >= TEAM_CHUNKS_MAX || k !== msg.k || !Array.isArray(msg.tr) || !team.recId || msg.rs !== team.recId) return; // of an earlier recording
+    if (had && had.t >= msg.t) return;
+    m.chunks.set(k, { t: msg.t, pts: msg.tr.filter((q) => Array.isArray(q) && isFinite(q[0]) && isFinite(q[1])).slice(0, TEAM_CHUNK).map((q) => [+q[0], +q[1]]) });
+    m.base = [...m.chunks.keys()].sort((a, b) => a - b).flatMap((i) => m.chunks.get(i).pts);
+    m.baseT = Math.max(m.baseT, msg.t);
+    m.live = m.live.filter((q) => q[2] > m.baseT);
     renderTeamTrails();
     return;
   }
