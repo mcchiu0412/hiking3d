@@ -22,7 +22,7 @@
 <link rel="apple-touch-icon" href="icons/yushan-180.png">
 <link rel="icon" href="icons/yushan-192.png">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=0.19.3">
+<link rel="stylesheet" href="style.css?v=0.20.0">
 </head>
 <body>
 <header id="stats">
@@ -116,17 +116,30 @@
   <section class="sheet" id="sheet-team" hidden>
     <h2>隊伍<button class="x" type="button" data-close>關閉</button></h2>
     <div id="team-off">
-      <div id="team-mine" hidden>
-        <h3>我的隊伍</h3>
-        <div id="team-mine-list"></div>
+      <div class="seg" id="team-seg"><button type="button" data-pane="lead">我當隊長</button><button type="button" data-pane="mem">我是隊員</button></div>
+      <div id="team-pane-lead">
+      <div class="tbox lead" id="team-led" hidden>
+        <h3>我當隊長的隊伍</h3>
+        <div id="team-led-list"></div>
       </div>
-      <h3>建立隊伍（我當隊長）</h3>
-      <label class="field">隊名 <input id="team-tname" type="text" maxlength="16" placeholder="例如：玉山主峰" autocomplete="off"></label>
-      <div class="btns"><button class="btn primary" id="team-create" type="button">建立隊伍</button></div>
-      <h3>加入隊伍（我是隊員）</h3>
-      <label class="field">隊伍代碼 <input id="team-code" type="text" maxlength="6" placeholder="隊長給的 6 個數字" inputmode="numeric" autocomplete="off"></label>
-      <label class="radio"><input type="checkbox" id="team-watch"> 我是留守人（不上山，只接收隊員軌跡）</label>
-      <div class="btns"><button class="btn primary" id="team-join" type="button">加入隊伍</button><button class="btn" id="team-scan" type="button">掃描 QR 碼</button></div>
+      <div class="tbox lead">
+        <h3>建立新隊伍</h3>
+        <label class="field">隊名 <input id="team-tname" type="text" maxlength="16" placeholder="例如：玉山主峰" autocomplete="off"></label>
+        <div class="btns"><button class="btn primary" id="team-create" type="button">建立隊伍</button></div>
+      </div>
+      </div>
+      <div id="team-pane-mem" hidden>
+      <div class="tbox mem" id="team-was" hidden>
+        <h3>我加入過的隊伍</h3>
+        <div id="team-was-list"></div>
+      </div>
+      <div class="tbox mem">
+        <h3>加入新隊伍</h3>
+        <label class="field">隊伍代碼 <input id="team-code" type="text" maxlength="6" placeholder="6 個數字" inputmode="numeric" autocomplete="off"></label>
+        <label class="radio"><input type="checkbox" id="team-watch"> 我是留守人（不上山，只接收隊員軌跡）</label>
+        <div class="btns"><button class="btn primary" id="team-join" type="button">加入隊伍</button><button class="btn" id="team-scan" type="button">掃描 QR 碼</button></div>
+      </div>
+      </div>
       <p class="hint">隊長按「追蹤隊員位置」後，隊友才會在地圖上看到彼此的位置，隊員會收到通知。需要手機網路。隊長超過三個月沒有開啟 App，隊伍自動解散。</p>
     </div>
     <div id="team-on" hidden>
@@ -290,7 +303,7 @@
 </nav>
 
 <script src="vendor/maplibre-gl.js"></script>
-<script src="app.js?v=0.19.3"></script>
-<script src="team.js?v=0.19.3"></script>
+<script src="app.js?v=0.20.0"></script>
+<script src="team.js?v=0.20.0"></script>
 </body>
 </html>

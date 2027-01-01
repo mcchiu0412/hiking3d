@@ -790,6 +790,14 @@ function teamUntilText() { // "1/3 18:30"
   const d = new Date(team.until), z = (v) => String(v).padStart(2, '0');
   return `${d.getMonth() + 1}/${d.getDate()} ${z(d.getHours())}:${z(d.getMinutes())} `;
 }
+// Before a team is entered the sheet has two pages: what a leader does (green) and what a member does (blue).
+function teamPane(which, keep) {
+  const lead = which === 'lead';
+  $('team-pane-lead').hidden = !lead; $('team-pane-mem').hidden = lead;
+  for (const b of $('team-seg').children) b.classList.toggle('on', (b.dataset.pane === 'lead') === lead);
+  if (keep) store.set('teamPane', lead ? 'lead' : 'mem');
+}
+$('team-seg').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) teamPane(b.dataset.pane, true); });
 function renderTeam() {
   const n = team.members.size;
   const tab = $('tab-team');
@@ -803,17 +811,22 @@ function renderTeam() {
     $('team-banner').textContent = `${team.tname || '隊伍'} 隊長${who ? ' ' + who : ''} 定位中`;
   }
   renderTeamQr(); teamMyFlag();
-  { // my teams, to go back into one
-    const all = team.on ? [] : teamList(), box = $('team-mine-list');
-    $('team-mine').hidden = !all.length;
-    box.textContent = '';
-    for (const e of all) {
-      const line = document.createElement('div'), b = document.createElement('button'), dot = document.createElement('i'), tx = document.createElement('span'), t1 = document.createElement('b'), t2 = document.createElement('small');
-      line.className = 'mline'; b.type = 'button'; b.className = 'mrow'; dot.style.background = '#1f6f54';
-      t1.textContent = e.tname || '隊伍';
-      t2.textContent = (e.role === 'lead' ? '我是隊長' : e.role === 'watch' ? '我是留守人' : '我是隊員') + '・代碼 ' + e.code;
-      tx.append(t1, t2); b.append(dot, tx); line.append(b); box.append(line);
-      b.addEventListener('click', () => teamResume(e));
+  { // my teams, to go back into one: those I lead and those I joined, each in its own box
+    const all = team.on ? [] : teamList();
+    if (!team.on) teamPane(store.get('teamPane', '') || (all.length && all[0].role === 'lead' ? 'lead' : 'mem')); // first time: where the latest team is; most people are members
+    for (const [boxId, listId, lead] of [['team-led', 'team-led-list', true], ['team-was', 'team-was-list', false]]) {
+      const part = all.filter((e) => (e.role === 'lead') === lead), box = $(listId);
+      $(boxId).hidden = !part.length;
+      box.textContent = '';
+      for (const e of part) {
+        const line = document.createElement('div'), b = document.createElement('button'), tx = document.createElement('span'), t1 = document.createElement('b'), t2 = document.createElement('small'), go = document.createElement('em');
+        line.className = 'mline'; b.type = 'button'; b.className = 'mrow';
+        t1.textContent = e.tname || '隊伍';
+        t2.textContent = (e.role === 'watch' ? '留守人・' : '') + '代碼 ' + e.code;
+        go.textContent = '回到隊伍';
+        tx.append(t1, t2); b.append(tx, go); line.append(b); box.append(line);
+        b.addEventListener('click', () => teamResume(e));
+      }
     }
   }
   if (!team.on) return;
