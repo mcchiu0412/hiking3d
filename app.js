@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v70'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v71'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -37,6 +37,12 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } },
   del(k) { try { localStorage.removeItem(k); } catch (e) { /* ignore */ } },
 };
+// Once: display settings kept from earlier versions go back to the defaults, so that every device looks like a
+// freshly installed app. Routes, recordings, the nickname and the team are not touched.
+if (store.get('prefsV', 0) < 71) {
+  for (const k of ['base', 'tint', 'contrast', 'shade', 'is3d', 'teamFar', 'teamTrails', 'teamNameSet']) store.del(k);
+  store.set('prefsV', 71);
+}
 
 /* ---------- small helpers ---------- */
 function dist(a, b) { // metres between [lon,lat] points
