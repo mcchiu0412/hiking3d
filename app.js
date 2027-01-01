@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v82'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v83'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -714,7 +714,7 @@ function setRealView(on) {
   on = !!on;
   if (on === real.on) return;
   real.on = on; real.key = '';
-  if (on) birdOn = false;
+  if (on) setBird(false);
   $('b-real').classList.toggle('on', on);
   $('hover-box').hidden = !on;
   setHoverH(EYE_HEIGHT); // always start standing on the ground
@@ -756,9 +756,10 @@ function setRealView(on) {
 }
 
 let birdOn = false; // summit names stay on after bird's-eye until the map is flattened or the position button is pressed
+function setBird(on) { birdOn = on; $('b-bird').classList.toggle('on', on); } // the dark button: a tap on the map picks a place
 function birdseye() {
   setRealView(false);
-  birdOn = true; fitSeq++; // cancels a pending re-framing
+  setBird(true); fitSeq++; // cancels a pending re-framing
   if (!is3d) set3d(true, false);
   const c = viewPos() || map.getCenter().toArray();
   let brg = map.getBearing();
@@ -1327,11 +1328,30 @@ function openSheet(name) {
 }
 document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('click', () => openSheet(b.dataset.sheet)));
 document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => openSheet('')));
-map.on('click', (e) => {
+// A tap on the map, found from the pointer events themselves: on the phone the map's own click event did not come
+// for a finger tap. One finger, down and up within half a second, hardly moved.
+function mapTap(x, y) {
   if (document.querySelector('.sheet:not([hidden])')) { openSheet(''); return; } // a tap beside an open sheet only closes it
   // In bird's-eye view a tap on the map picks that place: the view moves there, and real view starts from it.
-  if (birdOn && !real.on) { setSim([+e.lngLat.lng.toFixed(6), +e.lngLat.lat.toFixed(6)]); birdseye(); }
-});
+  if (birdOn && !real.on) {
+    const ll = map.unproject([x, y]);
+    setSim([+ll.lng.toFixed(6), +ll.lat.toFixed(6)]); birdseye();
+  }
+}
+{
+  const cv = map.getCanvas();
+  let down = null, fingers = 0;
+  cv.addEventListener('pointerdown', (e) => { fingers++; down = fingers === 1 ? { id: e.pointerId, x: e.clientX, y: e.clientY, t: Date.now() } : null; });
+  const up = (e, ok) => {
+    fingers = Math.max(0, fingers - 1);
+    const d = down; down = null;
+    if (!ok || !d || d.id !== e.pointerId || Date.now() - d.t > 500 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 14) return;
+    const r = cv.getBoundingClientRect();
+    mapTap(e.clientX - r.left, e.clientY - r.top);
+  };
+  cv.addEventListener('pointerup', (e) => up(e, true));
+  cv.addEventListener('pointercancel', (e) => up(e, false));
+}
 $('b-pick').addEventListener('click', () => {
   ensureCompass();
   if (sim) { setSim(null); toast('已清除選定地點，改回使用你的 GPS 位置。'); }
@@ -1417,7 +1437,7 @@ for (const ev of ['input', 'compositionend']) $('search-q').addEventListener(ev,
 
 $('b-loc').addEventListener('click', () => {
   ensureCompass(); ensureAudio(); startGps();
-  setRealView(false); birdOn = false; fitSeq++;
+  setRealView(false); setBird(false); fitSeq++;
   if (sim) setSim(null);
   setFollow(follow === 1 ? 2 : 1);
   if (!fix) toast('定位中…');
