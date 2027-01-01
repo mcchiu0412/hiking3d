@@ -1,7 +1,7 @@
 'use strict';
 /* 登山 3D 導航 — MapLibre GL JS, no build step. */
 
-const APP_VERSION = 'v92'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
+const APP_VERSION = 'v93'; // shown on the map; raise it with every release, together with the two ?v= numbers in index.html
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -361,7 +361,7 @@ function pickPeaks(m, W, H, cam0, flat) {
     }
     if (hidden) continue;
     const h = p[2] || (kind && g != null ? Math.round(g / 10) * 10 : 0);
-    sel.push({ x: mc.x, y: mc.y, z: mc.z, lon: p[0], lat: p[1], kind, water: p[5], name: p[3], sub: (p[5] ? '有取水點・' : '') + (h ? h + ' m・' : '') + (d < 1000 ? Math.round(d / 10) * 10 + ' m' : (d / 1000).toFixed(1) + ' km') });
+    sel.push({ x: mc.x, y: mc.y, z: mc.z, lon: p[0], lat: p[1], kind, water: p[5], name: p[3], sub: (h ? h + ' m' : '') + (p[5] ? (h ? '・' : '') + '有取水點' : '') }); // no distance: in a straight line it says little on a mountain
     n[grp]++;
     if (n[0] >= KIND_MAX[0] && n[1] >= KIND_MAX[1] && n[2] >= KIND_MAX[3]) break;
   }
