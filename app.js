@@ -3,7 +3,7 @@
 
 // Shown on the map. major.minor.patch: 0.x while the app is still being tested; minor goes up with a new feature
 // (patch back to 0), patch with a correction only. Raise it with every release, together with the three ?v= in index.html.
-const APP_VERSION = 'v0.16.0';
+const APP_VERSION = 'v0.17.0';
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -1036,7 +1036,10 @@ function renderRouteList() {
       try { await lib.put(r); } catch (e) { toast('無法保存新名稱', 5000); }
       renderRouteList();
     });
-    row.append(pick, ren, exp, kmz, del);
+    const play = document.createElement('button');
+    play.type = 'button'; play.className = 'exp'; play.textContent = '重播';
+    play.addEventListener('click', () => startReplay(r));
+    row.append(pick, play, ren, exp, kmz, del);
     box.appendChild(row);
   }
 }
@@ -1094,6 +1097,7 @@ function setNav(on) {
   if (!$('sheet-route').hidden) drawProfile();
 }
 function clearRoute(forget) {
+  if (replay.on) stopReplay();
   route = null; offCount = 0;
   if (forget) { navOn = false; store.set('navOn', false); }
   if (map.getSource('route')) map.getSource('route').setData(EMPTY);
@@ -1776,6 +1780,145 @@ async function exportKmz(name, pts, photos, wpts) {
   finally { kmzBusy = false; }
 }
 $('rec-kmz').addEventListener('click', () => exportKmz(recName(), rec.pts, rec.photos, []));
+
+/* ---------- replay of a saved track ----------
+   The view flies along the track in 3D, behind a dot that runs it from start to end. At every photo of the track the
+   run stops and the photo is shown for 10 seconds, or until it is skipped. Pressing one of the view buttons ends it.
+   The camera is not fixed behind the dot, it moves like one on a drone: it dives in from a view of the whole track,
+   swings slowly from one side of the direction of travel to the other while it rises and sinks and comes nearer and
+   goes further (three slow waves of different length, so the picture does not repeat), circles a little around the
+   place of a photo before showing it, and at the end pulls out to the whole track again. */
+const REPLAY_PHOTO_MS = 10000, REPLAY_IN_MS = 3000, REPLAY_CIRCLE_MS = 2500;
+function replayCam(t) { // t: ms of the run -> what the camera adds to "straight behind"
+  return { turn: 40 * Math.sin(t / 37000 * 2 * Math.PI), pitch: 58 + 10 * Math.sin(t / 23000 * 2 * Math.PI + 1), zoom: 15.1 + 0.55 * Math.sin(t / 29000 * 2 * Math.PI + 2) };
+}
+let replay = { on: false };
+const replayDot = document.createElement('div');
+replayDot.className = 'rpdot';
+const replayMarker = new maplibregl.Marker({ element: replayDot, opacityWhenCovered: '1' });
+function replayPos(d) {
+  const cum = route.cum, pts = route.pts;
+  let lo = 0, hi = cum.length - 1;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (cum[mid] <= d) lo = mid; else hi = mid; }
+  const k = cum[hi] > cum[lo] ? Math.max(0, Math.min(1, (d - cum[lo]) / (cum[hi] - cum[lo]))) : 0;
+  return [pts[lo][0] + (pts[hi][0] - pts[lo][0]) * k, pts[lo][1] + (pts[hi][1] - pts[lo][1]) * k];
+}
+function startReplay(item) {
+  if (replay.on) stopReplay();
+  selectRoute(item); fitSeq++;
+  if (!route || route.total < 20) { toast('這條路線太短，無法重播。'); return; }
+  openSheet(''); setRealView(false); setBird(false); setFollow(0);
+  if (!is3d) set3d(true, false);
+  const pts = route.pts, timed = pts.every((p) => p[3] != null);
+  // where along the track each photo belongs: by its time when the track has times, else the nearest point
+  const stops = (item.photos || []).map((m) => {
+    let best = 0, bv = Infinity;
+    for (let i = 0; i < pts.length; i++) {
+      const v = timed ? Math.abs(pts[i][3] - m.t) : dist(pts[i], [m.lon, m.lat]);
+      if (v < bv) { bv = v; best = i; }
+    }
+    return { m, d: route.cum[best] };
+  }).sort((a, b) => a.d - b.d);
+  // a short walk takes three quarters of a minute, a long one four minutes at most
+  const dur = Math.max(45, Math.min(240, route.total / 1000 * 12)) * 1000;
+  const p0 = replayPos(0), q0 = replayPos(Math.min(route.total, 150)), c0 = replayCam(0);
+  const brg0 = bearing(p0, q0) || 0;
+  replay = { on: true, paused: false, d: 0, dur, last: performance.now(), brg: brg0, t: 0, startAt: performance.now() + REPLAY_IN_MS + 200, stops, si: 0, show: null, circle: null, raf: 0 };
+  replayMarker.setLngLat(p0).addTo(map);
+  // opening: from the whole track (selectRoute has just framed it) down to the start
+  map.flyTo({ center: p0, bearing: brg0 + c0.turn, pitch: c0.pitch, zoom: c0.zoom, duration: REPLAY_IN_MS, essential: true });
+  $('replay-info').textContent = '重播';
+  $('replay').hidden = false; $('replay-pause').textContent = '暫停';
+  replay.raf = requestAnimationFrame(replayFrame);
+}
+function stopReplay(done) {
+  if (!replay.on) return;
+  cancelAnimationFrame(replay.raf); map.stop();
+  replayHidePhoto();
+  replay = { on: false };
+  replayMarker.remove(); $('replay').hidden = true;
+  if (done === true && route) { // closing: pull out, turning, until the whole track is in view
+    const b = routeBounds(0.002);
+    const cam = map.cameraForBounds([[b.w, b.s], [b.e, b.n]], { padding: 50 });
+    if (cam) map.flyTo({ center: cam.center, zoom: cam.zoom - 0.4, pitch: 45, bearing: map.getBearing() + 60, duration: 4000, essential: true });
+  }
+}
+function replayFrame(now) {
+  if (!replay.on) return;
+  replay.raf = requestAnimationFrame(replayFrame);
+  if (real.on || birdOn || follow) { stopReplay(); return; } // another view was asked for
+  const dt = Math.max(0, Math.min(100, now - replay.last));
+  replay.last = now;
+  const sh = replay.show;
+  if (sh) {
+    if (sh.ready && !replay.paused) sh.left -= dt;
+    $('replay-left').style.width = Math.max(0, sh.left / REPLAY_PHOTO_MS * 100) + '%';
+    if (sh.left <= 0) replayHidePhoto();
+    return;
+  }
+  if (replay.paused || now < replay.startAt) return;
+  const total = route.total;
+  replay.t += dt;
+  const cam = replayCam(replay.t);
+  // at the place of a photo: a part of a circle around it, closer, then the photo
+  const ci = replay.circle;
+  if (ci) {
+    ci.left -= dt;
+    const k = 1 - Math.max(0, ci.left) / REPLAY_CIRCLE_MS, e = k * k * (3 - 2 * k);
+    map.jumpTo({ center: ci.p, bearing: ci.b0 + 70 * e, pitch: ci.p0 + (66 - ci.p0) * e, zoom: ci.z0 + 0.5 * e });
+    if (ci.left <= 0) { replay.circle = null; replay.ease = { b: ci.b0 + 70, p: 66, z: ci.z0 + 0.5, left: 1500 }; replayShowPhoto(ci.m); }
+    return;
+  }
+  let d = Math.min(total, replay.d + total * dt / replay.dur);
+  const st = replay.stops[replay.si];
+  if (st && d >= st.d) { d = Math.max(replay.d, st.d); replay.si++; }
+  replay.d = d;
+  const p = replayPos(d), q = replayPos(Math.min(total, d + 150));
+  const want = dist(p, q) > 5 ? bearing(p, q) : replay.brg;
+  replay.brg = (replay.brg + (((want - replay.brg + 540) % 360) - 180) * Math.min(1, dt / 1200) + 360) % 360; // turns are followed gently
+  let b = replay.brg + cam.turn, pi = cam.pitch, zo = cam.zoom;
+  const ea = replay.ease; // after a photo: back from the circling view to the moving one without a jump
+  if (ea) {
+    ea.left -= dt;
+    const k = Math.max(0, ea.left) / 1500, e = k * k * (3 - 2 * k);
+    b += ((((ea.b - b) % 360) + 540) % 360 - 180) * e; pi += (ea.p - pi) * e; zo += (ea.z - zo) * e;
+    if (ea.left <= 0) replay.ease = null;
+  }
+  replayMarker.setLngLat(p);
+  map.jumpTo({ center: p, bearing: b, pitch: pi, zoom: zo });
+  $('replay-info').textContent = `重播 ${(d / 1000).toFixed(1)}／${(total / 1000).toFixed(1)} km`;
+  if (st && d >= st.d) { replay.circle = { m: st.m, p, b0: b, p0: pi, z0: zo, left: REPLAY_CIRCLE_MS }; return; }
+  if (d >= total) { stopReplay(true); toast('重播結束。'); }
+}
+async function replayShowPhoto(m) {
+  const sh = replay.show = { left: REPLAY_PHOTO_MS, ready: false, url: '' };
+  let blob = null;
+  try { blob = await photoDb.get(m.id); } catch (e) { /* passed over */ }
+  if (replay.show !== sh) return; // skipped or ended meanwhile
+  if (!blob) { replay.show = null; return; }
+  sh.url = URL.createObjectURL(blob);
+  const d = new Date(m.t), z = (v) => String(v).padStart(2, '0');
+  $('replay-img').src = sh.url;
+  $('replay-cap').textContent = (m.note ? m.note + '　' : '') + `${z(d.getHours())}:${z(d.getMinutes())}` + (m.ele != null ? `｜${Math.round(m.ele)} m` : '');
+  $('replay-photo').hidden = false;
+  sh.ready = true;
+}
+function replayHidePhoto() {
+  const sh = replay.show;
+  if (!sh) return;
+  replay.show = null;
+  $('replay-photo').hidden = true; $('replay-img').removeAttribute('src');
+  if (sh.url) URL.revokeObjectURL(sh.url);
+  replay.last = performance.now();
+}
+$('replay-skip').addEventListener('click', replayHidePhoto);
+$('replay-end').addEventListener('click', () => stopReplay());
+$('replay-stop').addEventListener('click', () => stopReplay());
+$('replay-pause').addEventListener('click', () => {
+  if (!replay.on) return;
+  replay.paused = !replay.paused; replay.last = performance.now();
+  $('replay-pause').textContent = replay.paused ? '繼續' : '暫停';
+});
 
 /* ---------- offline download ---------- */
 let dlAbort = false, dlBusy = false;

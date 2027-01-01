@@ -22,7 +22,7 @@
 <link rel="apple-touch-icon" href="icons/yushan-180.png">
 <link rel="icon" href="icons/yushan-192.png">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=0.16.0">
+<link rel="stylesheet" href="style.css?v=0.17.0">
 </head>
 <body>
 <header id="stats">
@@ -58,6 +58,11 @@
     <button id="hover-down" type="button" aria-label="降低">▼</button>
   </div>
   <div id="toast" hidden></div>
+  <div id="replay" hidden>
+    <span id="replay-info">重播</span>
+    <button class="btn" id="replay-pause" type="button">暫停</button>
+    <button class="btn danger" id="replay-stop" type="button">結束</button>
+  </div>
 
   <section class="sheet" id="sheet-search" hidden>
     <h2>搜尋地點<button class="x" type="button" data-close>關閉</button></h2>
@@ -242,6 +247,15 @@
     <button class="btn primary" id="photo-close" type="button">關閉</button>
   </div>
 </div>
+<div id="replay-photo" hidden>
+  <div id="replay-box"><img id="replay-img" alt=""></div>
+  <p id="replay-cap"></p>
+  <div id="replay-bar"><div id="replay-left"></div></div>
+  <div class="photo-btns">
+    <button class="btn danger" id="replay-end" type="button">結束重播</button>
+    <button class="btn primary" id="replay-skip" type="button">略過</button>
+  </div>
+</div>
 <div id="pick" hidden>
   <p id="pick-title"></p>
   <div id="pick-grid"></div>
@@ -262,7 +276,7 @@
 </nav>
 
 <script src="vendor/maplibre-gl.js"></script>
-<script src="app.js?v=0.16.0"></script>
-<script src="team.js?v=0.16.0"></script>
+<script src="app.js?v=0.17.0"></script>
+<script src="team.js?v=0.17.0"></script>
 </body>
 </html>
