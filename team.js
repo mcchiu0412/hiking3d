@@ -32,6 +32,9 @@ const TEAM_SEND_MIN = 10000, TEAM_SEND_MAX = 60000, TEAM_TRAIL_EVERY = 120000;
 // A trail goes out in pieces of TEAM_CHUNK points, each under its own topic (t0, t1, ...) and kept by the relay. A full
 // piece is sent once, only the last, growing one again and again: small messages, and nothing is thinned out.
 const TEAM_CHUNK = 100, TEAM_CHUNKS_MAX = 300;
+// Each recording has topics of its own (r<recording>-<piece>). When it is over and the team has a contact at home,
+// its pieces stay on the relay for a week, for a contact who opens the app days later; otherwise they are removed.
+const TEAM_KEEP = 7 * 86400000;
 
 const team = {
   on: false, code: '', name: store.get('teamName', ''), id: store.get('teamId', ''),
@@ -40,10 +43,11 @@ const team = {
   far: store.get('teamFar', 200), leadRec: false, recId: 0, track: false, until: 0, /* until: when following the team ends by itself, 0 = never */ leaderName: '', chat: [], shown: '', timer: 0, offlineSince: 0,
   role: 'mem', tname: '', created: 0, leaderId: '', leaderSeen: 0, infoT: 0, infoSent: 0, out: [], dup: new Set(),
   fresh: false, onlineAt: 0,
+  watchIds: [], past: new Map(), pastTimer: 0, // watchIds: contacts at home seen in this team; past: trails of recordings that are over, as a contact at home collects them
   away: false, leadAway: false, was: [], // away: I, the leader, am in another team for now; leadAway: so is my leader; was: leaders before me
 };
 function teamSave() {
-  const o = { code: team.code, name: team.name, role: team.role, tname: team.tname, created: team.created, leaderId: team.leaderId, leaderSeen: team.leaderSeen, out: team.out, recId: team.recId, track: team.track, until: team.until, was: team.was };
+  const o = { code: team.code, name: team.name, role: team.role, tname: team.tname, created: team.created, leaderId: team.leaderId, leaderSeen: team.leaderSeen, out: team.out, recId: team.recId, track: team.track, until: team.until, was: team.was, watchIds: team.watchIds };
   store.set('team', o); teamListPut(o);
 }
 // The teams this phone belongs to, the one in use first. A team not heard of for three months is over.
@@ -192,6 +196,7 @@ async function teamJoin(code, name, o) {
   team.out = Array.isArray(o.out) ? o.out.slice(0, 100) : [];
   team.fresh = !!o.fresh && team.role !== 'lead'; team.onlineAt = 0; team.infoT = 0; team.infoSent = 0; team.dup.clear();
   team.members.clear(); team.lastSent = 0; team.lastPos = null; team.trail = []; team.trailSent = 0; team.trailDirty = false; team.trailChunks = 0; team.offlineSince = 0; team.leadRec = false; team.recId = +o.recId || 0; team.track = !!o.track; team.until = +o.until || 0; team.shown = '';
+  team.watchIds = Array.isArray(o.watchIds) ? o.watchIds.filter((x) => typeof x === 'string').slice(0, 20) : []; team.past = new Map(); clearTimeout(team.pastTimer);
   team.away = false; team.leadAway = false; team.was = Array.isArray(o.was) ? o.was.filter((x) => typeof x === 'string').slice(-10) : [];
   const said = store.get('teamChat_' + code, null) || store.get('teamChat', null); // the messages of this team, kept on the phone (one store for all teams before v0.11)
   team.chat = said && said.code === code && Array.isArray(said.list) ? said.list : [];
@@ -211,11 +216,11 @@ async function teamLeave(quiet, end) {
   try {
     if (team.role === 'lead' && end) await teamSendInfo(true);
     teamPublish('p', await teamSeal({ id: team.id, bye: 1, t: Date.now() }), false);
-    teamPublish('p', new Uint8Array(0), true); teamPublish('c', new Uint8Array(0), true); teamClearTrail(); // remove what the relay keeps
+    teamPublish('p', new Uint8Array(0), true); teamPublish('c', new Uint8Array(0), true); teamTrailEnd(true); // remove what the relay keeps
   } catch (e) { /* offline: the others will see us go grey */ }
   const code = team.code;
   teamShut();
-  teamListDel(code); store.del('teamChat'); store.del('teamChat_' + code);
+  teamListDel(code); store.del('teamChat'); store.del('teamChat_' + code); store.del('teamKept_' + code); store.del('teamGot_' + code);
   if (!quiet) toast(end ? '隊伍已解散。' : '已離開隊伍，不再分享你的位置。');
 }
 // Out of the team for now: it stays in the list of my teams. A leader's team stays alive without its leader.
@@ -226,7 +231,7 @@ async function teamPause(quiet) {
   try {
     if (team.role === 'lead') { team.track = false; team.until = 0; team.away = true; await teamSendInfo(false); }
     teamPublish('p', await teamSeal({ id: team.id, bye: 1, aw: 1, t: Date.now() }), false);
-    teamPublish('p', new Uint8Array(0), true); teamClearTrail();
+    teamPublish('p', new Uint8Array(0), true); await teamTrailEnd(false);
   } catch (e) { /* offline: the others will see us go grey */ }
   team.track = false; team.until = 0; // learnt again from the leader's note on coming back
   teamSave();
@@ -249,7 +254,7 @@ async function teamResume(e) {
   ensureAudio();
   if (!team.name) { toast('請先填寫暱稱'); openSheet('layers'); $('set-name').focus(); return; }
   const lead = e.role === 'lead';
-  if (await teamJoin(e.code, team.name, { role: e.role, tname: e.tname, created: e.created, leaderId: lead ? '' : e.leaderId, leaderSeen: lead ? 0 : e.leaderSeen, out: e.out, recId: lead ? 0 : e.recId, track: false, until: 0, was: e.was })) toast(`已回到「${e.tname || '隊伍'}」。`, 4000);
+  if (await teamJoin(e.code, team.name, { role: e.role, tname: e.tname, created: e.created, leaderId: lead ? '' : e.leaderId, leaderSeen: lead ? 0 : e.leaderSeen, out: e.out, recId: lead ? 0 : e.recId, track: false, until: 0, was: e.was, watchIds: e.watchIds })) toast(`已回到「${e.tname || '隊伍'}」。`, 4000);
 }
 // The leader hands the team to a member and stays in it as a member.
 async function teamHandover(m) {
@@ -267,17 +272,48 @@ async function teamHandover(m) {
   renderTeam(); renderTeamTrails();
   toast(`已把隊長交給「${m.name}」，你現在是隊員。`, 7000);
 }
-// Take my trail pieces off the relay.
-function teamClearTrail() {
-  const n = Math.ceil(team.trail.length / TEAM_CHUNK);
-  for (let k = 0; k < n; k++) teamPublish('t' + k, new Uint8Array(0), true);
-  teamPublish('t', new Uint8Array(0), true); // what a version before v68 left
+function teamHasWatch() { return team.watchIds.some((x) => !team.out.includes(x)); }
+function teamStamp(ms) { const d = new Date(ms), z = (v) => String(v).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`; }
+// My trail of the recording that is over (or that I leave). With a contact at home in the team its pieces stay on
+// the relay, the last, unfinished one sent now; without, or when I leave the team for good (drop), they are removed.
+// What is needed is taken at once: the caller empties the trail right after.
+function teamTrailEnd(drop) {
+  const tr = team.trail.slice(), rs = team.recId, from = team.trailChunks, keep = !drop && teamHasWatch();
+  return (async () => {
+    try {
+      const n = Math.ceil(tr.length / TEAM_CHUNK);
+      if (rs && n) {
+        if (keep) {
+          const now = Date.now();
+          for (let k = Math.max(0, Math.min(from, n - 1)); k < n; k++) teamPublish(`r${rs}-${k}`, await teamSeal({ id: team.id, n: team.name, t: now, k, tr: tr.slice(k * TEAM_CHUNK, (k + 1) * TEAM_CHUNK), rs }), true);
+          teamKept(rs, n);
+        } else for (let k = 0; k < n; k++) teamPublish(`r${rs}-${k}`, new Uint8Array(0), true);
+      }
+      if (drop) teamKeptSweep(true);
+    } catch (e) { /* offline: nothing goes out */ }
+  })();
+}
+// The recordings whose pieces I left on the relay: [{ rs, n pieces, end }]. Removed after a week, or when I leave.
+function teamKept(rs, n) {
+  const l = store.get('teamKept_' + team.code, []).filter((e) => e.rs !== rs);
+  l.push({ rs, n, end: Date.now() });
+  store.set('teamKept_' + team.code, l);
+  if (l.length > 10) teamKeptSweep(false);
+}
+function teamKeptSweep(all) {
+  const l = store.get('teamKept_' + team.code, []), now = Date.now(), stay = [];
+  l.forEach((e, i) => {
+    if (!all && now - e.end <= TEAM_KEEP && i >= l.length - 10) { stay.push(e); return; }
+    for (let k = 0; k < e.n; k++) teamPublish(`r${e.rs}-${k}`, new Uint8Array(0), true);
+  });
+  if (stay.length !== l.length) store.set('teamKept_' + team.code, stay);
 }
 function teamNetChanged() {
   if (!team.on) return;
   if (teamOnline()) {
     if (team.trail.length) { team.trailChunks = 0; team.trailDirty = true; } // a relay that was away has missed pieces: all again
     team.offlineSince = 0; if (!team.onlineAt) team.onlineAt = Date.now();
+    teamKeptSweep(false);
     teamSendInfo(false); teamSend(true); teamChatPublish();
   } else if (!team.offlineSince) team.offlineSince = Date.now();
   renderTeam();
@@ -294,7 +330,7 @@ async function teamSendInfo(end) {
 function teamRecChanged(cleared) {
   if (!team.on || team.role !== 'lead') return;
   if (cleared) {
-    teamClearTrail(); team.trail = []; team.trailDirty = false; team.trailChunks = 0; store.del('teamTrail');
+    teamTrailEnd(false); team.trail = []; team.trailDirty = false; team.trailChunks = 0; store.del('teamTrail');
     team.recId = 0;
     for (const m of team.members.values()) { m.base = []; m.chunks.clear(); m.live = []; m.baseT = 0; }
     renderTeamTrails();
@@ -337,7 +373,7 @@ async function teamSend(force) {
     const tr = team.trail.slice(), full = Math.floor(tr.length / TEAM_CHUNK), rs = team.recId;
     for (let k = team.trailChunks; k <= full; k++) {
       const part = tr.slice(k * TEAM_CHUNK, (k + 1) * TEAM_CHUNK);
-      if (part.length) teamPublish('t' + k, await teamSeal({ id: team.id, t: now, k, tr: part, rs }), true);
+      if (part.length && rs) teamPublish(`r${rs}-${k}`, await teamSeal({ id: team.id, n: team.name, t: now, k, tr: part, rs }), true);
     }
     if (team.on && rs === team.recId) team.trailChunks = full;
   }
@@ -469,7 +505,7 @@ async function teamReceive(topic, bytes) {
     if (team.role === 'watch' && team.track && !(msg.trk && !(+msg.tu && now >= +msg.tu))) { try { await saveTrails(true); } catch (e) { /* nothing to keep */ } }
     const rs = +msg.rs || 0;
     if (rs !== team.recId) { // a new recording starts a new trail
-      teamClearTrail(); team.recId = rs; team.trail = []; team.trailDirty = false; team.trailChunks = 0; store.del('teamTrail');
+      await teamTrailEnd(false); team.recId = rs; team.trail = []; team.trailDirty = false; team.trailChunks = 0; store.del('teamTrail');
       for (const o of team.members.values()) { o.base = []; if (o.chunks) o.chunks.clear(); o.live = []; o.baseT = 0; }
     }
     team.leadRec = !!msg.rec; team.leadAway = !!msg.aw;
@@ -489,10 +525,13 @@ async function teamReceive(topic, bytes) {
   }
   if (team.out.includes(id)) return;
   if (kind === 'c') { teamChatReceive(id, msg); return; } // messages stay, however old: a team may be set up days before the trip
-  if (now - msg.t > TEAM_FORGET) return;
+  if (kind === 'p' && msg.w && !msg.bye && !team.watchIds.includes(id)) { team.watchIds.push(id); teamSave(); } // somebody at home wants the trails
+  if (kind === 'p' && msg.bye && !msg.aw && team.watchIds.includes(id)) { team.watchIds = team.watchIds.filter((x) => x !== id); teamSave(); }
+  const pm = /^r(\d+)-(\d+)$/.exec(kind), piece = !!pm;
+  if (now - msg.t > (piece ? TEAM_KEEP : TEAM_FORGET)) return;
   let m = team.members.get(id);
-  const piece = /^t\d+$/.test(kind);
   if (kind !== 'p' && !piece) return;
+  if (piece && +pm[1] !== team.recId) { if (team.role === 'watch') teamPastPiece(id, +pm[1], +pm[2], msg, m); return; } // of a recording that is over
   if (piece && (!m || team.role === 'mem')) return; // trails are for the leader and the contact at home; a trail alone does not make a member: wait for the position report
   if (msg.bye) {
     if (m && msg.t >= m.t) { if (m.marker) m.marker.remove(); team.members.delete(id); toast(msg.aw ? `${m.name} 暫時離開隊伍` : `${m.name} 已離開隊伍`); renderTeam(); renderTeamTrails(); }
@@ -503,7 +542,7 @@ async function teamReceive(topic, bytes) {
     team.members.set(id, m);
   }
   if (piece) {
-    const k = +kind.slice(1), had = m.chunks.get(k);
+    const k = +pm[2], had = m.chunks.get(k);
     if (k >= TEAM_CHUNKS_MAX || k !== msg.k || !Array.isArray(msg.tr) || !team.recId || msg.rs !== team.recId) return; // of an earlier recording
     if (had && had.t >= msg.t) return;
     m.chunks.set(k, { t: msg.t, pts: msg.tr.filter((q) => Array.isArray(q) && isFinite(q[0]) && isFinite(q[1])).slice(0, TEAM_CHUNK)
@@ -698,18 +737,53 @@ function teamShowTrail(m) {
   }
 }
 // With the leader's own recording, the members' trails go into the route list as well.
+// A piece of a recording that is over, met on the relay by a contact at home who was not there when it ended.
+function teamPastPiece(id, rs, k, msg, m) {
+  if (!rs || Date.now() - rs > TEAM_KEEP + 2 * 86400000 || k >= TEAM_CHUNKS_MAX || k !== msg.k || msg.rs !== rs || !Array.isArray(msg.tr)) return;
+  const key = rs + '|' + id;
+  let d = team.past.get(key);
+  if (!d) { d = { id, rs, name: '', chunks: new Map() }; team.past.set(key, d); }
+  const nm = typeof msg.n === 'string' && msg.n.trim() ? msg.n.trim().slice(0, 12) : m ? m.name : '';
+  if (nm) d.name = nm;
+  const had = d.chunks.get(k);
+  if (had && had.t >= msg.t) return;
+  d.chunks.set(k, { t: msg.t, pts: msg.tr.filter((q) => Array.isArray(q) && isFinite(q[0]) && isFinite(q[1])).slice(0, TEAM_CHUNK)
+    .map((q) => [+q[0], +q[1], q[2] != null && isFinite(q[2]) ? +q[2] : null, q[3] > 0 && isFinite(q[3]) ? q[3] * 1000 : null]) });
+  clearTimeout(team.pastTimer); team.pastTimer = setTimeout(teamPastSave, 4000); // when the pieces have stopped coming
+}
+// They go into the route list, named after the day of the recording: once each, again only when more has arrived.
+async function teamPastSave() {
+  if (!team.on || team.role !== 'watch') return;
+  const code = team.code, got = store.get('teamGot_' + code, {}), now = Date.now();
+  let k = 0;
+  for (const [key, d] of team.past) {
+    const pts = [...d.chunks.keys()].sort((a, b) => a - b).flatMap((i) => d.chunks.get(i).pts);
+    if (pts.length < 2 || (got[key] || 0) >= pts.length) continue;
+    await addToLibrary({ name: `${d.id === team.leaderId ? '隊長' : '隊員'} ${d.name || '隊友'} ${teamStamp(d.rs)}`, pts, wpts: [] });
+    got[key] = pts.length; k++;
+  }
+  for (const key of Object.keys(got)) if (now - parseInt(key, 10) > 3 * TEAM_KEEP) delete got[key];
+  store.set('teamGot_' + code, got);
+  if (k) toast(`收到 ${k} 條先前的軌跡，已存入「路線 → 我的路線」。`, 8000);
+}
 function teamTrailSig() { // changes whenever a trail has grown
   return team.on ? team.recId + ';' + [...team.members.values()].map((m) => m.id + ':' + teamTrailOf(m).length).join() : ''; // recId: two days can have trails of the same length
 }
 async function teamSaveTrails(stamp) {
   if (!team.on || team.role === 'mem') return 0;
+  // the contact at home names the files after the recording, as for the trails met on the relay later (teamPastSave):
+  // one file for one day, whichever way it came
+  const got = team.role === 'watch' && team.recId ? store.get('teamGot_' + team.code, {}) : null;
+  if (got) stamp = teamStamp(team.recId);
   let k = 0;
   for (const m of team.members.values()) {
     const pts = teamTrailOf(m);
     if (pts.length < 2) continue;
     await addToLibrary({ name: `${m.id === team.leaderId ? '隊長' : '隊員'} ${m.name} ${stamp}`, pts, wpts: [] });
+    if (got) got[team.recId + '|' + m.id] = pts.length;
     k++;
   }
+  if (got && k) store.set('teamGot_' + team.code, got);
   return k;
 }
 function teamUntilText() { // "1/3 18:30"
@@ -960,12 +1034,12 @@ async function teamInvite() {
       const role = saved.role === 'lead' || saved.role === 'watch' ? saved.role : 'mem', seen = saved.leaderSeen || Date.now();
       if (Date.now() - seen > TEAM_EXPIRE) {
         // the leader's own phone too: not opened for two weeks, the team is over
-        if (role === 'lead' && await teamJoin(saved.code, saved.name, { role, tname: saved.tname, created: saved.created, out: saved.out, recId: saved.recId, track: saved.track, until: saved.until, was: saved.was })) {
+        if (role === 'lead' && await teamJoin(saved.code, saved.name, { role, tname: saved.tname, created: saved.created, out: saved.out, recId: saved.recId, track: saved.track, until: saved.until, was: saved.was, watchIds: saved.watchIds })) {
           await new Promise((r) => setTimeout(r, 4000)); // time to connect, so the others are told
           await teamLeave(true, true);
         } else store.del('team');
         toast(role === 'lead' ? '隊伍超過三個月沒有使用，已自動解散。' : '隊長已超過三個月沒有開啟 App，隊伍自動解散。', 8000);
-      } else await teamJoin(saved.code, saved.name, { role, tname: saved.tname, created: saved.created, leaderId: saved.leaderId, leaderSeen: seen, out: saved.out, recId: saved.recId, track: saved.track, until: saved.until, was: saved.was });
+      } else await teamJoin(saved.code, saved.name, { role, tname: saved.tname, created: saved.created, leaderId: saved.leaderId, leaderSeen: seen, out: saved.out, recId: saved.recId, track: saved.track, until: saved.until, was: saved.was, watchIds: saved.watchIds });
     }
     renderTeam();
     window._teamReady = true;
