@@ -3,7 +3,7 @@
 
 // Shown on the map. major.minor.patch: 0.x while the app is still being tested; minor goes up with a new feature
 // (patch back to 0), patch with a correction only. Raise it with every release, together with the three ?v= in index.html.
-const APP_VERSION = 'v0.14.0';
+const APP_VERSION = 'v0.15.0';
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -919,9 +919,9 @@ function parseGpx(text) {
   const doc = new DOMParser().parseFromString(text, 'application/xml');
   if (doc.getElementsByTagName('parsererror').length) throw new Error('不是有效的 GPX 檔');
   const read = (tag) => Array.from(doc.getElementsByTagName(tag)).map((n) => {
-    const eleN = n.getElementsByTagName('ele')[0], nameN = n.getElementsByTagName('name')[0];
-    const ele = eleN ? parseFloat(eleN.textContent) : NaN;
-    return { lon: parseFloat(n.getAttribute('lon')), lat: parseFloat(n.getAttribute('lat')), ele: isFinite(ele) ? ele : null, name: nameN ? nameN.textContent.trim() : '' };
+    const eleN = n.getElementsByTagName('ele')[0], nameN = n.getElementsByTagName('name')[0], timeN = n.getElementsByTagName('time')[0];
+    const ele = eleN ? parseFloat(eleN.textContent) : NaN, t = timeN ? Date.parse(timeN.textContent.trim()) : NaN;
+    return { lon: parseFloat(n.getAttribute('lon')), lat: parseFloat(n.getAttribute('lat')), ele: isFinite(ele) ? ele : null, t: isFinite(t) ? t : null, name: nameN ? nameN.textContent.trim() : '' };
   }).filter((p) => isFinite(p.lon) && isFinite(p.lat));
   let trk = read('trkpt');
   if (trk.length < 2) trk = read('rtept');
@@ -929,7 +929,7 @@ function parseGpx(text) {
   const nameN = doc.querySelector('trk > name, rte > name, metadata > name');
   return {
     name: nameN ? nameN.textContent.trim() : '',
-    pts: trk.map((p) => [+p.lon.toFixed(6), +p.lat.toFixed(6), p.ele == null ? null : +p.ele.toFixed(1)]),
+    pts: trk.map((p) => [+p.lon.toFixed(6), +p.lat.toFixed(6), p.ele == null ? null : +p.ele.toFixed(1)].concat(p.t == null ? [] : [p.t])), // the time, when the file has it: photos are placed by it
     wpts: read('wpt').slice(0, 200).map((p) => [+p.lon.toFixed(6), +p.lat.toFixed(6), p.name]),
   };
 }
@@ -939,19 +939,21 @@ const lib = {
   open() {
     if (!this.p) {
       this.p = new Promise((res, rej) => {
-        const r = indexedDB.open('hiking3d', 1);
-        r.onupgradeneeded = () => r.result.createObjectStore('routes', { keyPath: 'id' });
-        r.onsuccess = () => res(r.result);
+        const r = indexedDB.open('hiking3d', 2); // 2: the photos taken while recording, as { id, b: the picture }
+        r.onupgradeneeded = () => {
+          for (const n of ['routes', 'photos']) if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n, { keyPath: 'id' });
+        };
+        r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); res(r.result); };
         r.onerror = () => rej(r.error);
       });
     }
     return this.p;
   },
-  async run(mode, fn) {
+  async run(mode, fn, name = 'routes') {
     const d = await this.open();
     return new Promise((res, rej) => {
-      const t = d.transaction('routes', mode);
-      const rq = fn(t.objectStore('routes'));
+      const t = d.transaction(name, mode);
+      const rq = fn(t.objectStore(name));
       t.oncomplete = () => res(rq && rq.result);
       t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
     });
@@ -960,9 +962,10 @@ const lib = {
   put(r) { return this.run('readwrite', (s) => s.put(r)); },
   del(id) { return this.run('readwrite', (s) => s.delete(id)); },
 };
-let library = []; // [{ id, name, pts, wpts, km, up, added }]
+let library = []; // [{ id, name, pts, wpts, photos, km, up, added }]
+let libOk = false; // the list was read from the phone: only then is it known which photos are still in use
 async function loadLibrary() {
-  try { library = (await lib.all()).sort((a, b) => b.added - a.added); } catch (e) { /* keep what is in memory */ }
+  try { library = (await lib.all()).sort((a, b) => b.added - a.added); libOk = true; } catch (e) { /* keep what is in memory */ }
   renderRouteList();
 }
 async function addToLibrary(data) {
@@ -973,7 +976,7 @@ async function addToLibrary(data) {
   const old = library.find((r) => r.name === data.name && r.pts.length === pts.length); // same file added again: replace it
   const item = {
     id: old ? old.id : Date.now() + '-' + Math.random().toString(36).slice(2, 7),
-    name: data.name || '路線', pts, wpts: data.wpts || [], added: Date.now(),
+    name: data.name || '路線', pts, wpts: data.wpts || [], photos: data.photos || (old && old.photos) || [], added: Date.now(),
     km: +(m / 1000).toFixed(1), up: hasEle ? Math.round(cumAscent(pts, 5)[pts.length - 1]) : null,
   };
   try { await lib.put(item); await loadLibrary(); }
@@ -999,12 +1002,12 @@ function renderRouteList() {
   }
   for (const r of library) {
     const row = document.createElement('div');
-    row.className = 'item' + (route && route.id === r.id ? ' on' : '');
+    row.className = 'item' + (route && route.id === r.id ? ' on' : '') + (r.photos && r.photos.length ? ' ph' : '');
     const pick = document.createElement('button');
     pick.type = 'button'; pick.className = 'pick';
     const b = document.createElement('b'); b.textContent = r.name;
     const s = document.createElement('span');
-    s.textContent = `${r.km} km` + (r.up != null ? `｜爬升 ${r.up} m` : '') + (route && route.id === r.id ? '｜使用中' : '');
+    s.textContent = `${r.km} km` + (r.up != null ? `｜爬升 ${r.up} m` : '') + (r.photos && r.photos.length ? `｜照片 ${r.photos.length}` : '') + (route && route.id === r.id ? '｜使用中' : '');
     pick.append(b, s);
     pick.addEventListener('click', () => { selectRoute(r); openSheet(''); });
     const del = document.createElement('button');
@@ -1014,11 +1017,15 @@ function renderRouteList() {
       if (route && route.id === r.id) clearRoute(true);
       library = library.filter((x) => x.id !== r.id);
       try { await lib.del(r.id); } catch (e) { /* ignore */ }
-      renderRouteList();
+      renderRouteList(); photoSweep();
     });
     const exp = document.createElement('button');
-    exp.type = 'button'; exp.className = 'exp'; exp.textContent = '匯出';
+    const hasPh = !!(r.photos && r.photos.length);
+    exp.type = 'button'; exp.className = 'exp'; exp.textContent = hasPh ? 'GPX' : '匯出';
     exp.addEventListener('click', () => exportTrack(r.name, r.pts));
+    const kmz = document.createElement('button');
+    kmz.type = 'button'; kmz.className = 'exp'; kmz.textContent = 'KMZ'; kmz.hidden = !hasPh;
+    kmz.addEventListener('click', () => exportKmz(r.name, r.pts, r.photos, r.wpts));
     const ren = document.createElement('button');
     ren.type = 'button'; ren.className = 'exp'; ren.textContent = '改名';
     ren.addEventListener('click', async () => {
@@ -1029,7 +1036,7 @@ function renderRouteList() {
       try { await lib.put(r); } catch (e) { toast('無法保存新名稱', 5000); }
       renderRouteList();
     });
-    row.append(pick, ren, exp, del);
+    row.append(pick, ren, exp, kmz, del);
     box.appendChild(row);
   }
 }
@@ -1041,7 +1048,7 @@ function setRoute(data) {
   for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + dist(pts[i - 1], pts[i]);
   route = {
     id: data.id || null, name: data.name || '路線', pts, cum, asc: cumAscent(pts, 5), total: cum[n - 1],
-    hasEle: pts.filter((p) => p[2] != null).length > n / 2, last: null, done: 0, wpts: data.wpts || [],
+    hasEle: pts.filter((p) => p[2] != null).length > n / 2, last: null, done: 0, wpts: data.wpts || [], photos: data.photos || [],
   };
   map.getSource('route').setData(lineFeature(pts));
   for (const w of route.wpts) {
@@ -1050,9 +1057,11 @@ function setRoute(data) {
     wptMarkers.push(new maplibregl.Marker({ element: el, anchor: 'bottom', opacityWhenCovered: '1' }).setLngLat([w[0], w[1]]).addTo(map));
   }
   for (const id of ['route-fit', 'route-rev', 'route-clear', 'dl-route', 'nav-toggle']) $(id).disabled = false;
+  $('route-photo').disabled = !(route.id && pts.some((p) => p[3] != null)); // photos are placed by time
   renderNav();
   renderRouteInfo();
   updateNav();
+  renderPhotoMarks();
 }
 /* Navigation is a separate step from choosing a route: a chosen route is only drawn on the map; remaining distance
    and off-route warnings run between "start" and "end". */
@@ -1089,8 +1098,9 @@ function clearRoute(forget) {
   if (forget) { navOn = false; store.set('navOn', false); }
   if (map.getSource('route')) map.getSource('route').setData(EMPTY);
   wptMarkers.forEach((m) => m.remove()); wptMarkers = [];
+  renderPhotoMarks();
   if (forget) store.del('routeId');
-  for (const id of ['route-fit', 'route-rev', 'route-clear', 'dl-route', 'nav-toggle']) $(id).disabled = true;
+  for (const id of ['route-fit', 'route-rev', 'route-clear', 'dl-route', 'nav-toggle', 'route-photo']) $(id).disabled = true;
   renderNav();
   if (forget) setWake();
   renderRouteInfo();
@@ -1224,7 +1234,8 @@ function drawProfile() {
 }
 
 /* ---------- track recording ---------- */
-let rec = store.get('rec', { on: false, pts: [], dist: 0 }); // pts: [lon,lat,ele,timeMs]
+let rec = store.get('rec', { on: false, pts: [], dist: 0, photos: [] }); // pts: [lon,lat,ele,timeMs]; photos: [{ id, lon, lat, ele, t, note }]
+if (!rec.photos) rec.photos = [];
 let unsaved = 0, wakeLock = null;
 
 // The screen is kept on while navigating: the map is being read. Inside the app recording and team sharing go on with
@@ -1288,7 +1299,10 @@ function renderRec(lineChanged) {
   $('r-time').textContent = Math.floor(sec / 3600) + ':' + String(Math.floor(sec % 3600 / 60)).padStart(2, '0');
   $('r-asc').textContent = n ? Math.round(cumAscent(rec.pts, 10)[n - 1]) : 0;
   $('rec-toggle').textContent = rec.on ? '暫停記錄' : (n ? '繼續記錄' : '開始記錄');
-  $('rec-export').disabled = n < 2; $('rec-save').disabled = n < 2; $('rec-clear').disabled = n === 0;
+  const np = rec.photos.length;
+  $('rec-export').disabled = n < 2; $('rec-save').disabled = n < 2; $('rec-clear').disabled = n === 0 && !np;
+  $('rec-kmz').hidden = !np; $('rec-kmz').textContent = `匯出 KMZ（含 ${np} 張照片）`;
+  $('b-photo').hidden = !rec.on; // photos belong to a recording: the button is there only while one runs
   $('tab-rec').classList.toggle('live', rec.on);
   $('tab-rec').textContent = rec.on ? '● 記錄中' : '記錄';
   if (lineChanged && map.getSource('rec')) {
@@ -1302,11 +1316,13 @@ function toGpx(name, pts) {
   const seg = pts.map((p) => `<trkpt lat="${p[1]}" lon="${p[0]}">${p[2] != null ? `<ele>${p[2]}</ele>` : ''}${p[3] != null ? `<time>${new Date(p[3]).toISOString()}</time>` : ''}</trkpt>`).join('\n');
   return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="MontTeam" xmlns="http://www.topografix.com/GPX/1/1">\n<trk><name>${escXml(name)}</name><trkseg>\n${seg}\n</trkseg></trk>\n</gpx>\n`;
 }
+function recName() {
+  const d = new Date(rec.pts.length ? rec.pts[0][3] : (rec.photos[0] ? rec.photos[0].t : Date.now()));
+  return `track-${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
+}
 function exportRec() {
   if (rec.pts.length < 2) return;
-  const d = new Date(rec.pts[0][3]);
-  const name = `track-${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
-  return exportTrack(name, rec.pts);
+  return exportTrack(recName(), rec.pts);
 }
 // The Android app hands the GPX file to the system's share sheet (LINE, mail, Drive, ...) through two native plugins.
 const NATIVE_SHARE = !!(window.Capacitor && typeof Capacitor.nativePromise === 'function' &&
@@ -1362,6 +1378,319 @@ async function exportTrack(name, pts) {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 30000);
 }
+
+/* ---------- photos taken while recording ----------
+   A photo belongs to the recording: it gets the position and time of the moment, shows as a mark on the trail and is
+   saved with the track. The pictures stay on this phone (IndexedDB 'photos', full size); nothing of them goes to the
+   team or the relay. A KMZ file (track + reduced pictures) is how they leave the phone, when the owner exports one. */
+const photoDb = {
+  put(id, b) { return lib.run('readwrite', (s) => s.put({ id, b }), 'photos'); },
+  async get(id) { const r = await lib.run('readonly', (s) => s.get(id), 'photos'); return r ? r.b : null; },
+  del(id) { return lib.run('readwrite', (s) => s.delete(id), 'photos'); },
+  keys() { return lib.run('readonly', (s) => s.getAllKeys(), 'photos'); },
+};
+const hasPlugin = (n) => !!(window.Capacitor && typeof Capacitor.nativePromise === 'function' && (Capacitor.PluginHeaders || []).some((h) => h.name === n));
+const NATIVE_CAM = hasPlugin('Camera');
+let photoBusy = false;
+async function takePhoto() {
+  if (photoBusy) return;
+  if (!fix && !rec.pts.length) { toast('還沒有定位，請稍候再拍。'); return; }
+  if (!NATIVE_CAM) { $('photo-file').value = ''; $('photo-file').click(); return; } // browser, or an app from before the camera part
+  photoBusy = true;
+  try {
+    let r;
+    try {
+      // No width or height: the phone's album then gets the full picture (with a size given it would get the reduced one).
+      r = await Capacitor.nativePromise('Camera', 'getPhoto', { quality: 95, resultType: 'uri', source: 'CAMERA', saveToGallery: true, correctOrientation: true });
+    } catch (e) {
+      const m = String((e && e.message) || e);
+      if (!/cancel/i.test(m)) toast(/denied|permission/i.test(m) ? '沒有相機權限，無法拍照。' : '無法開啟相機：' + m, 6000);
+      return;
+    }
+    let blob = null;
+    try { const res = await fetch(r.webPath); if (res.ok) blob = await res.blob(); } catch (e) { /* read it through the file plugin below */ }
+    if ((!blob || !blob.size) && r.path && hasPlugin('Filesystem')) {
+      try {
+        const f = await Capacitor.nativePromise('Filesystem', 'readFile', { path: r.path });
+        blob = await (await fetch('data:image/jpeg;base64,' + f.data)).blob();
+      } catch (e) { blob = null; }
+    }
+    if (r.path && hasPlugin('Filesystem')) Capacitor.nativePromise('Filesystem', 'deleteFile', { path: r.path }).catch(() => {}); // the camera's working copy
+    if (!blob || !blob.size) { toast(r.saved ? '照片已在相簿，但沒能放進軌跡。' : '沒有拿到照片。', 6000); return; }
+    await addPhoto(blob, r.saved);
+  } finally { photoBusy = false; }
+}
+async function addPhoto(blob, inAlbum) {
+  const last = rec.pts[rec.pts.length - 1];
+  const p = fix ? [fix.p[0], fix.p[1], fix.alt] : last;
+  if (!p) return;
+  const m = {
+    id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+    lon: +p[0].toFixed(6), lat: +p[1].toFixed(6), ele: p[2] == null ? null : +p[2].toFixed(1), t: Date.now(), note: '',
+  };
+  rec.photos.push(m); // named before it is stored, so that a clean-up in between does not take it for a leftover
+  try { await photoDb.put(m.id, blob); }
+  catch (e) { rec.photos.pop(); toast('儲存空間不足，照片沒有放進軌跡。', 6000); return; }
+  saveRec(); renderRec(false); renderPhotoMarks();
+  toast(inAlbum ? '已拍照：位置已記下，原圖也在相簿。' : '已拍照，位置已記下。');
+}
+let photoMarks = [];
+function renderPhotoMarks() {
+  photoMarks.forEach((m) => m.remove()); photoMarks = [];
+  const seen = new Set();
+  for (const m of rec.photos.concat((route && route.photos) || [])) {
+    if (seen.has(m.id)) continue;
+    seen.add(m.id);
+    const el = document.createElement('div');
+    el.className = 'pmk'; el.textContent = '📷';
+    el.addEventListener('click', (e) => { e.stopPropagation(); openPhoto(m.id); });
+    photoMarks.push(new maplibregl.Marker({ element: el, anchor: 'bottom', opacityWhenCovered: '1' }).setLngLat([m.lon, m.lat]).addTo(map));
+  }
+}
+// The same photo can be listed by the running recording and by tracks saved from it: a change goes to all of them.
+async function photoEach(id, fn) {
+  const touch = (list) => { const i = list ? list.findIndex((x) => x.id === id) : -1; if (i >= 0) fn(list, i); return i >= 0; };
+  if (touch(rec.photos)) saveRec();
+  for (const r of library) if (touch(r.photos)) { try { await lib.put(r); } catch (e) { /* stays in memory */ } }
+  if (route && route.photos && !library.some((r) => r.photos === route.photos)) touch(route.photos);
+}
+function photoFind(id) {
+  return rec.photos.find((x) => x.id === id) || (route && route.photos || []).find((x) => x.id === id) ||
+    library.map((r) => (r.photos || []).find((x) => x.id === id)).find(Boolean) || null;
+}
+let photoOpen = null; // { id, url }
+async function openPhoto(id) {
+  const m = photoFind(id);
+  if (!m) return;
+  let blob = null;
+  try { blob = await photoDb.get(id); } catch (e) { /* shown without a picture */ }
+  closePhoto();
+  photoOpen = { id, url: blob ? URL.createObjectURL(blob) : '' };
+  $('photo-img').src = photoOpen.url; $('photo-img').hidden = !blob;
+  const d = new Date(m.t), z = (v) => String(v).padStart(2, '0');
+  $('photo-info').textContent = `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}` +
+    (m.ele != null ? `｜${Math.round(m.ele)} m` : '') + (blob ? '' : '｜照片檔已不在這支手機');
+  $('photo-note').value = m.note || '';
+  setPhotoZoom(false);
+  $('photo').hidden = false;
+}
+function closePhoto() {
+  if (!photoOpen) return;
+  if (photoOpen.url) URL.revokeObjectURL(photoOpen.url);
+  photoOpen = null; $('photo').hidden = true; $('photo-img').removeAttribute('src');
+}
+function setPhotoZoom(on) {
+  $('photo-box').classList.toggle('zoom', on);
+  $('photo-zoom').textContent = on ? '縮小' : '放大';
+  if (on) { const b = $('photo-box'); requestAnimationFrame(() => { b.scrollLeft = (b.scrollWidth - b.clientWidth) / 2; b.scrollTop = (b.scrollHeight - b.clientHeight) / 2; }); }
+}
+$('photo-zoom').addEventListener('click', () => setPhotoZoom(!$('photo-box').classList.contains('zoom')));
+$('photo-close').addEventListener('click', closePhoto);
+$('photo-note').addEventListener('change', async () => {
+  if (!photoOpen) return;
+  const v = $('photo-note').value.trim().slice(0, 60);
+  await photoEach(photoOpen.id, (list, i) => { list[i].note = v; });
+});
+$('photo-del').addEventListener('click', async () => {
+  if (!photoOpen || !confirm('從軌跡刪除這張照片？（相簿裡的原圖不受影響）')) return;
+  const id = photoOpen.id;
+  closePhoto();
+  await photoEach(id, (list, i) => { list.splice(i, 1); });
+  try { await photoDb.del(id); } catch (e) { /* ignore */ }
+  renderRec(false); renderPhotoMarks(); renderRouteList();
+});
+$('b-photo').addEventListener('click', takePhoto);
+$('photo-file').addEventListener('change', async () => {
+  const f = $('photo-file').files[0];
+  if (f) await addPhoto(f, false);
+});
+// Pictures that neither the recording nor a saved track lists any more are removed.
+async function photoSweep() {
+  if (!libOk) return;
+  try {
+    const used = new Set(rec.photos.map((x) => x.id));
+    for (const r of library) for (const x of r.photos || []) used.add(x.id);
+    for (const k of await photoDb.keys()) if (!used.has(k)) await photoDb.del(k);
+  } catch (e) { /* tried again next time */ }
+}
+
+/* Photos taken with the phone's own camera can be added to a saved track afterwards: each one goes where the track was
+   at the moment the picture was taken; pictures from outside the time of the track are left out. */
+const PHOTO_EDGE = 10 * 60000; // a picture this long before the start or after the end still counts (at the first or last point)
+async function exifTime(file) {
+  try {
+    const v = new DataView(await file.slice(0, 262144).arrayBuffer());
+    if (v.getUint16(0) !== 0xFFD8) return null;
+    for (let o = 2; o + 12 < v.byteLength;) {
+      const mk = v.getUint16(o), len = v.getUint16(o + 2);
+      if (mk === 0xFFE1 && v.getUint32(o + 4) === 0x45786966) {
+        const t = o + 10, le = v.getUint16(t) === 0x4949, u16 = (p) => v.getUint16(p, le), u32 = (p) => v.getUint32(p, le);
+        const ifd = (p) => { const r = {}; for (let i = 0, n = u16(p); i < n; i++) r[u16(p + 2 + i * 12)] = p + 2 + i * 12; return r; };
+        const str = (e) => { const n = u32(e + 4), p = n > 4 ? t + u32(e + 8) : e + 8; let s = ''; for (let i = 0; i < n - 1; i++) s += String.fromCharCode(v.getUint8(p + i)); return s; };
+        const a = ifd(t + u32(t + 4));
+        let dt = '', off = '';
+        if (a[0x8769]) { const x = ifd(t + u32(a[0x8769] + 8)); if (x[0x9003]) dt = str(x[0x9003]); if (x[0x9011]) off = str(x[0x9011]); }
+        if (!dt && a[0x0132]) dt = str(a[0x0132]);
+        const m = /^(\d{4}):(\d\d):(\d\d) (\d\d):(\d\d):(\d\d)/.exec(dt);
+        if (!m) return null;
+        if (/^[+-]\d\d:\d\d$/.test(off)) return Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}${off}`);
+        return new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime(); // no time zone in the file: the phone's
+      }
+      if ((mk & 0xFF00) !== 0xFF00 || mk === 0xFFDA) break;
+      o += 2 + len;
+    }
+  } catch (e) { /* no usable time in the file */ }
+  return null;
+}
+// tp: the points of a track that have a time, in order
+function posAt(tp, t) {
+  const a = tp[0], b = tp[tp.length - 1];
+  if (t < a[3] - PHOTO_EDGE || t > b[3] + PHOTO_EDGE) return null;
+  if (t <= a[3]) return a;
+  if (t >= b[3]) return b;
+  let lo = 0, hi = tp.length - 1;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (tp[mid][3] <= t) lo = mid; else hi = mid; }
+  const p = tp[lo], q = tp[hi], k = q[3] > p[3] ? (t - p[3]) / (q[3] - p[3]) : 0;
+  return [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k, p[2] != null && q[2] != null ? p[2] + (q[2] - p[2]) * k : (p[2] != null ? p[2] : q[2])];
+}
+async function importPhotos(files) {
+  const item = route && library.find((r) => r.id === route.id);
+  if (!item || !files.length) return;
+  const tp = item.pts.filter((p) => p[3] != null).sort((x, y) => x[3] - y[3]);
+  if (tp.length < 2) { toast('這條路線沒有時間資料，無法依時間放照片。', 6000); return; }
+  if (!item.photos) item.photos = [];
+  let ok = 0, out = 0, dup = 0, full = false;
+  toast('正在比對照片時間…', 60000);
+  for (const f of files) {
+    let t = await exifTime(f);
+    if (t == null) t = f.lastModified || null;
+    const p = t == null ? null : posAt(tp, t);
+    if (!p) { out++; continue; }
+    if (item.photos.some((x) => Math.abs(x.t - t) < 1000)) { dup++; continue; }
+    const m = {
+      id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      lon: +p[0].toFixed(6), lat: +p[1].toFixed(6), ele: p[2] == null ? null : +p[2].toFixed(1), t, note: '',
+    };
+    item.photos.push(m);
+    try { await photoDb.put(m.id, f); ok++; } catch (e) { item.photos.pop(); full = true; break; }
+  }
+  item.photos.sort((x, y) => x.t - y.t);
+  try { await lib.put(item); } catch (e) { /* stays in memory */ }
+  if (route && route.id === item.id) route.photos = item.photos;
+  renderPhotoMarks(); renderRouteList();
+  toast(`已加入 ${ok} 張照片` + (out ? `；${out} 張不在這條軌跡的時間內` : '') + (dup ? `；${dup} 張已經加過` : '') + (full ? '；儲存空間不足，其餘沒有加入' : '') + '。', 8000);
+}
+$('route-photo').addEventListener('click', () => { $('photo-pick').value = ''; $('photo-pick').click(); });
+$('photo-pick').addEventListener('change', (ev) => importPhotos(Array.from(ev.target.files)));
+
+/* KMZ: a zip file with doc.kml (the track and one pin per photo) and the pictures, reduced so that the file can be sent. */
+const KMZ_PX = 1600;
+async function photoSmall(blob) {
+  try {
+    const bmp = await createImageBitmap(blob);
+    const k = Math.min(1, KMZ_PX / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    if (bmp.close) bmp.close();
+    const out = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.8));
+    if (out && out.size) return new Uint8Array(await out.arrayBuffer());
+  } catch (e) { /* the picture as it is */ }
+  return new Uint8Array(await blob.arrayBuffer());
+}
+function toKml(name, pts, photos, wpts, have) {
+  const z = (v) => String(v).padStart(2, '0');
+  const co = (p) => `${p[0]},${p[1]}` + (p[2] != null ? `,${p[2]}` : '');
+  const out = [`<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${escXml(name)}</name>`,
+    '<Style id="trk"><LineStyle><color>ff00d6ff</color><width>4</width></LineStyle></Style>'];
+  if (pts.length > 1) out.push(`<Placemark><name>${escXml(name)}</name><styleUrl>#trk</styleUrl><LineString><tessellate>1</tessellate><coordinates>\n${pts.map(co).join('\n')}\n</coordinates></LineString></Placemark>`);
+  for (const w of wpts || []) out.push(`<Placemark><name>${escXml(w[2] || '')}</name><Point><coordinates>${w[0]},${w[1]}</coordinates></Point></Placemark>`);
+  for (const m of photos) {
+    const d = new Date(m.t), hm = `${z(d.getHours())}:${z(d.getMinutes())}`;
+    const html = (have.has(m.id) ? `<img src="files/${m.id}.jpg" width="480"/><br/>` : '') + (m.note ? escXml(m.note) + '<br/>' : '') +
+      `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${hm}` + (m.ele != null ? `　${Math.round(m.ele)} m` : '');
+    out.push(`<Placemark><name>${escXml(m.note || hm)}</name><TimeStamp><when>${d.toISOString()}</when></TimeStamp>` +
+      `<description><![CDATA[${html.replace(/]]>/g, ']]&gt;')}]]></description><Point><coordinates>${co([m.lon, m.lat, m.ele])}</coordinates></Point></Placemark>`);
+  }
+  out.push('</Document></kml>\n');
+  return out.join('\n');
+}
+const CRC_T = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
+  return t;
+})();
+function crc32(u) { let c = 0xFFFFFFFF; for (let i = 0; i < u.length; i++) c = CRC_T[(c ^ u[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+// files: [{ name, data: Uint8Array }] -> zip without compression (JPEG does not shrink anyway)
+function zipStore(files) {
+  const enc = new TextEncoder(), parts = [], cen = [];
+  let off = 0;
+  for (const f of files) {
+    const nm = enc.encode(f.name), crc = crc32(f.data), n = f.data.length;
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(12, 0x21, true);
+    h.setUint32(14, crc, true); h.setUint32(18, n, true); h.setUint32(22, n, true); h.setUint16(26, nm.length, true);
+    parts.push(new Uint8Array(h.buffer), nm, f.data);
+    const c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true); c.setUint16(14, 0x21, true);
+    c.setUint32(16, crc, true); c.setUint32(20, n, true); c.setUint32(24, n, true); c.setUint16(28, nm.length, true); c.setUint32(42, off, true);
+    cen.push(new Uint8Array(c.buffer), nm);
+    off += 30 + nm.length + n;
+  }
+  const e = new DataView(new ArrayBuffer(22));
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true);
+  e.setUint32(12, cen.reduce((a, b) => a + b.length, 0), true); e.setUint32(16, off, true);
+  return new Blob(parts.concat(cen, [new Uint8Array(e.buffer)]), { type: 'application/vnd.google-earth.kmz' });
+}
+function b64(u) { let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); }
+let kmzBusy = false;
+async function exportKmz(name, pts, photos, wpts) {
+  if (kmzBusy) return;
+  kmzBusy = true;
+  try {
+    toast('正在製作 KMZ…', 120000);
+    const files = [], have = new Set();
+    for (const m of photos || []) {
+      let blob = null;
+      try { blob = await photoDb.get(m.id); } catch (e) { /* left out */ }
+      if (!blob) continue;
+      files.push({ name: `files/${m.id}.jpg`, data: await photoSmall(blob) }); have.add(m.id);
+    }
+    files.unshift({ name: 'doc.kml', data: new TextEncoder().encode(toKml(name, pts, photos || [], wpts, have)) });
+    const blob = zipStore(files), fname = name.replace(/[\\/:*?"<>|]/g, '-') + '.kmz';
+    const lost = (photos || []).length - have.size;
+    const done = `KMZ 已製作（${have.size} 張照片，${(blob.size / 1048576).toFixed(1)} MB）` + (lost ? `；有 ${lost} 張照片檔已不在這支手機。` : '。');
+    if (NATIVE_SHARE) {
+      try {
+        const u = new Uint8Array(await blob.arrayBuffer()), CH = 3 * 256 * 1024; // in pieces: one big text would not get through to the native side
+        let w = null;
+        for (let i = 0; i < u.length || i === 0; i += CH) {
+          const o = { path: fname, data: b64(u.subarray(i, i + CH)), directory: 'CACHE' };
+          if (i === 0) w = await Capacitor.nativePromise('Filesystem', 'writeFile', o);
+          else await Capacitor.nativePromise('Filesystem', 'appendFile', o);
+        }
+        toast(done, 5000);
+        await Capacitor.nativePromise('Share', 'share', { title: name, files: [w.uri] });
+      } catch (e) {
+        const m = String((e && e.message) || e);
+        if (!/cancel/i.test(m)) toast('KMZ 匯出失敗：' + m, 8000);
+      }
+      return;
+    }
+    if (window.Capacitor && window.Capacitor.nativeCallback) { toast('這個版本的 App 還不能匯出 KMZ，請先更新 App。', 8000); return; }
+    const file = new File([blob], fname, { type: blob.type });
+    toast(done, 5000);
+    if (navigator.maxTouchPoints > 0 && navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(file); a.download = fname;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  } catch (e) { toast('KMZ 匯出失敗：' + ((e && e.message) || e), 8000); }
+  finally { kmzBusy = false; }
+}
+$('rec-kmz').addEventListener('click', () => exportKmz(recName(), rec.pts, rec.photos, []));
 
 /* ---------- offline download ---------- */
 let dlAbort = false, dlBusy = false;
@@ -1580,7 +1909,7 @@ $('gpx-file').addEventListener('change', async (ev) => {
 $('route-fit').addEventListener('click', () => { fitRoute(); openSheet(''); });
 $('route-rev').addEventListener('click', () => {
   if (!route) return;
-  const data = { id: route.id, name: route.name, pts: route.pts.slice().reverse(), wpts: route.wpts };
+  const data = { id: route.id, name: route.name, pts: route.pts.slice().reverse(), wpts: route.wpts, photos: route.photos };
   const item = library.find((r) => r.id === route.id);
   if (item) { item.pts = data.pts; lib.put(item).catch(() => {}); }
   setRoute(data);
@@ -1597,12 +1926,12 @@ $('nav-toggle').addEventListener('click', () => {
 let savedSig = '';
 async function saveTrails(auto) {
   const z = (v) => String(v).padStart(2, '0');
-  const sig = (rec.pts.length ? rec.pts[0][3] : 0) + ':' + rec.pts.length + '/' + (typeof teamTrailSig === 'function' ? teamTrailSig() : '');
+  const sig = (rec.pts.length ? rec.pts[0][3] : 0) + ':' + rec.pts.length + 'p' + rec.photos.length + '/' + (typeof teamTrailSig === 'function' ? teamTrailSig() : '');
   if (auto && sig === savedSig) return [0, 0];
   const own = rec.pts.length >= 2 ? 1 : 0;
   const d = new Date(own ? rec.pts[0][3] : Date.now());
   const stamp = `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`;
-  if (own) await addToLibrary({ name: '我的軌跡 ' + stamp, pts: rec.pts.map((p) => [p[0], p[1], p[2], p[3]]), wpts: [] }); // with the times: they go into the GPX file
+  if (own) await addToLibrary({ name: '我的軌跡 ' + stamp, pts: rec.pts.map((p) => [p[0], p[1], p[2], p[3]]), wpts: [], photos: rec.photos.map((x) => Object.assign({}, x)) }); // with the times: they go into the GPX file
   const k = typeof teamSaveTrails === 'function' ? await teamSaveTrails(stamp) : 0; // the leader keeps the members' trails too
   savedSig = sig;
   return [own, k];
@@ -1635,12 +1964,13 @@ $('rec-toggle').addEventListener('click', () => {
 });
 $('rec-export').addEventListener('click', exportRec);
 $('rec-clear').addEventListener('click', () => {
-  if (!confirm('清除已記錄的軌跡？尚未匯出的資料會消失。')) return;
+  if (!confirm(rec.photos.length ? '清除已記錄的軌跡和照片？尚未存入「我的路線」的會消失（相簿裡的原圖不受影響）。' : '清除已記錄的軌跡？尚未匯出的資料會消失。')) return;
   endRec();
 });
 // The recording is over and empty again; in a team, the members' trails of it with it.
 function endRec() {
-  rec = { on: false, pts: [], dist: 0 }; setWake(); saveRec(); renderRec(true);
+  rec = { on: false, pts: [], dist: 0, photos: [] }; setWake(); saveRec(); renderRec(true);
+  renderPhotoMarks(); photoSweep(); // pictures of a recording that was not saved go with it
   if (typeof teamRecChanged === 'function') teamRecChanged(true);
 }
 
@@ -1720,7 +2050,7 @@ map.on('load', () => {
     if (r && navOn) { startGps(); setFollow(1); setWake(); } // navigation was running when the page was closed
     else if (navOn) { navOn = false; store.set('navOn', false); }
   })();
-  renderRec(true);
+  renderRec(true); renderPhotoMarks();
   if (rec.on) { startGps(); setFollow(1); setWake(); }
   else { startGps(); setFollow(1); } // ask for the position straight away: the app opens in bird's-eye view of where you stand
   window._ready = true;

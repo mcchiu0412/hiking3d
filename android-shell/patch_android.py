@@ -1,4 +1,4 @@
-"""Run after `npx cap add android`: permissions (location, camera for scanning a team's QR code) and the app icon."""
+"""Run after `npx cap add android`: permissions (location, camera for scanning a team's QR code and for photos on the trail) and the app icon."""
 import glob, os, shutil, sys
 
 root = os.path.dirname(os.path.abspath(__file__))
@@ -10,6 +10,10 @@ add = ''
 for perm in ('ACCESS_COARSE_LOCATION', 'ACCESS_FINE_LOCATION', 'POST_NOTIFICATIONS', 'REQUEST_IGNORE_BATTERY_OPTIMIZATIONS', 'CAMERA'):
     if perm not in s:
         add += '    <uses-permission android:name="android.permission.%s" />\n' % perm
+# photos taken in the app also go to the phone's album; Android 9 and older need these for it (newer ones need nothing)
+for perm, top in (('WRITE_EXTERNAL_STORAGE', 29), ('READ_EXTERNAL_STORAGE', 32)):
+    if perm not in s:
+        add += '    <uses-permission android:name="android.permission.%s" android:maxSdkVersion="%d" />\n' % (perm, top)
 if 'hardware.location.gps' not in s:
     add += '    <uses-feature android:name="android.hardware.location.gps" />\n'
 if 'hardware.camera' not in s:  # a phone without a camera can still install the app
