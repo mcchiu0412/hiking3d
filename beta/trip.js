@@ -8,6 +8,7 @@ const TRIP_THIN = 8;        // metres between the points kept from a GPX file
 const TRIP_MAX_DAYS = 14;
 // "一般": 4 km an hour on the flat, 400 m of climb an hour, 800 m of descent an hour, all added up. No rests.
 const TRIP_FLAT = 4000, TRIP_UP = 400, TRIP_DOWN = 800;
+const TRIP_GAP = 3 * 3600; // seconds: a longer pause between two recorded points is a night, not a rest, and does not count
 
 const TRIP_ROUTERS = {
   // BRouter's public server: free, no key, answers browsers directly, knows mountain paths best and gives heights.
@@ -114,7 +115,7 @@ function tripWalk(pts, pace) {
   const total = cum[m - 1];
   if (!(total > 1)) return null;
   const step = Math.max(25, total / 4000), n = Math.max(2, Math.ceil(total / step) + 1);
-  const pos = [], ele = [];
+  const pos = [], ele = [], rec = []; // rec: the recorded time at each step, where the line comes from a file with times
   for (let k = 0, j = 0; k < n; k++) {
     const dd = Math.min(total, k * step);
     while (j < m - 2 && cum[j + 1] < dd) j++;
@@ -123,18 +124,21 @@ function tripWalk(pts, pace) {
     let e = a[2] != null && b[2] != null ? a[2] + (b[2] - a[2]) * f : null;
     if (e == null) e = groundEle(lon, lat); // a stretch without heights: the terrain's, where it is loaded
     pos.push([lon, lat, dd]); ele.push(e);
+    rec.push(typeof a[5] === 'number' && typeof b[5] === 'number' && b[5] >= a[5] && b[5] - a[5] <= TRIP_GAP ? a[5] + (b[5] - a[5]) * f : null);
   }
   let lastE = ele.find((e) => e != null); if (lastE == null) lastE = 0;
   for (let k = 0; k < n; k++) { if (ele[k] == null) ele[k] = lastE; else lastE = ele[k]; }
   const sm = ele.map((e, k) => { let s = 0, c = 0; for (let q = Math.max(0, k - 3); q <= Math.min(n - 1, k + 3); q++) { s += ele[q]; c++; } return s / c; }); // GPS heights jitter
   const time = new Float64Array(n);
-  let up = 0, down = 0;
+  let up = 0, down = 0, timed = 0;
   for (let k = 1; k < n; k++) {
     const dh = pos[k][2] - pos[k - 1][2], de = sm[k] - sm[k - 1];
     if (de > 0) up += de; else down -= de;
-    time[k] = time[k - 1] + pace * (dh / TRIP_FLAT + (de > 0 ? de / TRIP_UP : -de / TRIP_DOWN));
+    const dt = rec[k] != null && rec[k - 1] != null ? rec[k] - rec[k - 1] : -1;
+    if (dt >= 0 && dt <= TRIP_GAP) { time[k] = time[k - 1] + dt / 3600; timed += dh; } // as it was walked, rests and all
+    else time[k] = time[k - 1] + pace * (dh / TRIP_FLAT + (de > 0 ? de / TRIP_UP : -de / TRIP_DOWN));
   }
-  return { pos, ele: sm, time, hours: time[n - 1], up, down, total };
+  return { pos, ele: sm, time, hours: time[n - 1], up, down, total, timed: timed > total / 2 }; // timed: most of it goes by the file's own times
 }
 function tripSpan(h) { const m = Math.round(h * 60); return (m >= 60 ? Math.floor(m / 60) + ' 小時 ' : '') + (m % 60 || m < 60 ? (m % 60) + ' 分' : ''); }
 function tripDate(k) { // the date of day k as a Date at midnight, or null while the first day has no date
@@ -174,7 +178,7 @@ function tripAskName(d, i) {
   if (v == null) return;
   const name = v.trim().slice(0, 20);
   if (p.length < 4) p[3] = 0;
-  if (name) p[4] = name; else p.length = 4;
+  if (name) p[4] = name; else if (p.length > 5) p[4] = 0; else p.length = 4;
   tripChanged(); tripBar();
 }
 function tripStops(d, w) { // [{ h: hours from the start, km, ele, label }] for the start, every tapped point and the end
@@ -356,7 +360,7 @@ function tripRender() {
     const w = tripWalk(d.pts, trip.pace || 1);
     if (w) {
       km += w.total; up += w.up; hrs += w.hours;
-      s.textContent = `${(w.total / 1000).toFixed(1)} km　↑${Math.round(w.up)}　↓${Math.round(w.down)} m　步行 ${tripSpan(w.hours)}　${tripClock(d.start, w.hours)} 到`;
+      s.textContent = `${(w.total / 1000).toFixed(1)} km　↑${Math.round(w.up)}　↓${Math.round(w.down)} m　${w.timed ? '依 GPX 記錄 ' : '步行 '}${tripSpan(w.hours)}${w.timed ? '（含休息）' : ''}　${tripClock(d.start, w.hours)} 到`;
     } else s.textContent = '還沒有路線';
     row.append(n, tm, s);
     if (w) { // the day as a timetable
@@ -524,6 +528,10 @@ function tripCut(p) {
   const i = best.i, rest = d.pts.slice(i).map((q, j) => { if (j) return q; const c = q.slice(); if (c[3] === 1) c[3] = 0; return c; }), v = d.via, lock = d.lock;
   const next = { start: '06:00', pts: rest, via: v.filter((x) => x > i).map((x) => x - i), lock: i < lock ? lock - i : -1 };
   if (i >= lock) next.via.unshift(0);
+  if (rest.length > 1 && typeof rest[1][5] === 'number') { // the new day sets out when the recording went on: after the night, that is the next point's time
+    const s = typeof rest[0][5] === 'number' && rest[1][5] - rest[0][5] <= TRIP_GAP ? rest[0][5] : rest[1][5], t = new Date(s * 1000);
+    next.start = String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0');
+  }
   d.pts.length = i + 1;
   d.via = i <= lock ? [i] : v.filter((x) => x < i).concat([i]);
   d.lock = Math.min(lock, i);
@@ -561,7 +569,11 @@ function tripThin(pts) {
   const out = [];
   for (let i = 0; i < pts.length; i++) {
     const p = pts[i];
-    if (!out.length || i === pts.length - 1 || dist(out[out.length - 1], p) >= TRIP_THIN) out.push([p[0], p[1], p[2] == null ? null : p[2]]);
+    if (!out.length || i === pts.length - 1 || dist(out[out.length - 1], p) >= TRIP_THIN) {
+      const q = [p[0], p[1], p[2] == null ? null : p[2]];
+      if (typeof p[3] === 'number' && p[3] > 1e11) { q[3] = 0; q[4] = 0; q[5] = Math.round(p[3] / 1000); } // a file's point carries the time it was recorded: [.., .., .., 0, name or 0, seconds]
+      out.push(q);
+    }
   }
   return out;
 }
@@ -571,6 +583,8 @@ function tripSetDayLine(pts, name, wpts) {
   d.pts = tripThin(pts); d.lock = d.pts.length - 1; d.via = [d.lock];
   // The file's named marks (waypoints) become names of the nearest points of the line, when within 100 m of it:
   // they then show on the map and in the day's timetable, each with the time it is reached.
+  const hhmm = (s) => { const t = new Date(s * 1000); return String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0'); };
+  if (typeof d.pts[0][5] === 'number') d.start = hhmm(d.pts[0][5]); // the day sets out when the recording did
   let named = 0;
   for (const w of wpts || []) {
     const nm = String(w[2] || '').trim().slice(0, 20);
@@ -580,7 +594,7 @@ function tripSetDayLine(pts, name, wpts) {
     if (bi >= 0 && !tripNameOf(d.pts[bi])) { d.pts[bi][3] = 0; d.pts[bi][4] = nm; named++; }
   }
   tripChanged(); tripFit();
-  toast(`已放進第 ${tripDay + 1} 天` + (named ? `，帶入 ${named} 個地點名稱` : '') + '。整趟一條線的話，按「切過夜點」分成多天。', 6000);
+  toast(`已放進第 ${tripDay + 1} 天` + (named ? `，帶入 ${named} 個地點名稱` : '') + (typeof d.pts[0][5] === 'number' ? '，時間依 GPX 的記錄' : '') + '。整趟一條線的話，按「切過夜點」分成多天。', 6000);
 }
 
 /* ---------- wiring ---------- */
