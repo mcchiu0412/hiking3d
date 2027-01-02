@@ -269,6 +269,7 @@ function tripChanged() { tripSave(); tripDraw(); if (!$('sheet-route').hidden) t
 function tripBar() {
   const on = !!tripEdit.mode;
   $('trip-bar').hidden = !on; $('trip-cross').hidden = !on;
+  if (on) tripCrossPut();
   document.body.classList.toggle('tripedit', on); renderPick();
   if (!on) return;
   const d = trip.days[tripDay], draw = tripEdit.mode === 'draw';
@@ -482,8 +483,16 @@ $('trip-undo').addEventListener('click', tripUndo);
 $('trip-pt-del').addEventListener('click', () => { if (tripEdit.sel >= 0) tripRebuild(tripEdit.sel, null); });
 $('trip-pt-no').addEventListener('click', () => { tripEdit.sel = -1; tripBar(); tripDraw(); });
 $('trip-line').addEventListener('click', () => { tripEdit.straight = !tripEdit.straight; tripBar(); toast(tripEdit.straight ? '接下來每一段用直線相連。' : '接下來每一段沿道路或步道連線。'); });
-$('trip-here').addEventListener('click', () => { // the cross in the middle of the map: exact, and the finger is not in the way
-  const box = map.getContainer(), c = map.unproject([box.clientWidth / 2, box.clientHeight / 2]);
+// The cross marks the place the map is centred on. Bird's-eye view shows that place two thirds of the way down the
+// screen (by the map's padding), so the cross goes there too: a place found by search is then under the cross.
+function tripCrossAt() {
+  const box = map.getContainer(), pd = map.getPadding(), W = box.clientWidth, H = box.clientHeight;
+  return [pd.left + (W - pd.left - pd.right) / 2, pd.top + (H - pd.top - pd.bottom) / 2];
+}
+function tripCrossPut() { const c = tripCrossAt(), s = $('trip-cross').style; s.left = c[0] + 'px'; s.top = c[1] + 'px'; }
+map.on('move', () => { if (tripEdit.mode) tripCrossPut(); });
+$('trip-here').addEventListener('click', () => { // the cross: exact, and the finger is not in the way
+  const c = map.unproject(tripCrossAt());
   tripEdit.tapAt = 0;
   tripTap([c.lng, c.lat]);
 });

@@ -3,7 +3,7 @@
 
 // Shown on the map. major.minor.patch: 0.x while the app is still being tested; minor goes up with a new feature
 // (patch back to 0), patch with a correction only. Raise it with every release, together with the three ?v= in index.html.
-const APP_VERSION = 'v0.21.0-beta10';
+const APP_VERSION = 'v0.21.0-beta11';
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -2215,16 +2215,13 @@ $('b-pick').addEventListener('click', () => {
    search service when there is a connection. Only asked when the button is pressed, never while typing. */
 let searchSeq = 0;
 function goPlace(p, name) {
-  if (document.body.classList.contains('tripedit')) { // drawing a trip line: the place goes under the cross, seen straight from above
-    openSheet(''); tripGo([p[0], p[1]], Math.min(16, Math.max(map.getZoom(), 15)));
-    toast((name ? '「' + name + '」' : '這個地點') + '在十字的位置，按「＋十字處」加入。', 5000);
-    return;
-  }
   openSheet(''); setRealView(false); setFollow(0);
   setSim(p, name);
   // Straight into the bird's-eye view of the place, from the south: the button then reads 旋轉 and the next press
   // turns the view. birdseye() goes to a far-away place first and waits for its terrain.
   setBirdTurn(false); birdseye();
+  // While a trip line is drawn the cross sits on the place (see tripCrossAt), ready to be added as the next point.
+  if (document.body.classList.contains('tripedit')) toast((name ? '「' + name + '」' : '這個地點') + '在十字的位置，按「＋十字處」加入。', 6000);
 }
 function searchRow(name, sub, p) {
   const b = document.createElement('button');
