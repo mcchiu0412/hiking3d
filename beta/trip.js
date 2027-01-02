@@ -153,7 +153,7 @@ function tripClock(start, hours) { // 'HH:MM' + hours -> 'HH:MM', with the days 
 let tripNamesAsked = false;
 function tripPlaceName(p) { // a summit, hut or camp known to the app within 200 m; '' when none
   if (!peaks.list) {
-    if (!tripNamesAsked) { tripNamesAsked = true; loadPeaks().then(() => { if (peaks.list && !$('sheet-route').hidden && !$('route-pane-trip').hidden) tripRender(); }); }
+    if (!tripNamesAsked) { tripNamesAsked = true; loadPeaks().then(() => { if (!peaks.list) return; tripDraw(); if (!$('sheet-route').hidden && !$('route-pane-trip').hidden) tripRender(); }); }
     return '';
   }
   let best = '', bm = 200;
@@ -196,7 +196,9 @@ function tripDraw() {
   tripMarks.forEach((m) => m.remove()); tripMarks = [];
   if (!src) return;
   const fs = [];
+  const only = trip && tripEdit.mode === 'draw' ? tripDay : -1; // while one day is drawn the other days stay out of the way
   if (trip) trip.days.forEach((d, k) => {
+    if (only >= 0 && k !== only) return;
     // Lines of different days often share a trail (up one day, down the next). Each day's line is drawn a few pixels to
     // the right of its own direction, by a different amount a day: side by side whichever way the two run, and a day
     // that goes out and back on one trail shows both ways.
@@ -209,12 +211,14 @@ function tripDraw() {
       run.push(d.pts[i]);
     }
     flush();
-    d.pts.forEach((p) => {
-      const nm = tripNameOf(p);
+    // The start, the tapped points and the end carry their name: the one given, or that of a summit, hut or camp there.
+    const shown = new Set([0].concat(d.via, [d.pts.length - 1]));
+    d.pts.forEach((p, i) => {
+      const nm = tripNameOf(p) || (shown.has(i) ? tripPlaceName(p) : '');
       if (!nm) return;
       const el = document.createElement('div');
       el.className = 'tripname'; el.textContent = nm; el.style.borderColor = c;
-      tripMarks.push(new maplibregl.Marker({ element: el, anchor: 'top', offset: [0, 12], opacityWhenCovered: '1' }).setLngLat([p[0], p[1]]).addTo(map));
+      tripMarks.push(new maplibregl.Marker({ element: el, anchor: 'top', offset: [0, 18], opacityWhenCovered: '1' }).setLngLat([p[0], p[1]]).addTo(map));
     });
     if (d.pts.length) {
       const el = document.createElement('div');
