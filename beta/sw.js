@@ -1,8 +1,8 @@
 // Service worker: app shell + map tiles, so the app works without signal.
-const SHELL = 'beta-shell-v1'; // the trial copy under /beta/ keeps its own store, apart from the released app's
+const SHELL = 'beta-shell-v2'; // the trial copy under /beta/ keeps its own store, apart from the released app's
 const TILES = 'tiles-v1'; // must match TILE_CACHE in app.js
 const SHELL_FILES = [
-  './', 'index.html', 'style.css', 'app.js', 'team.js', 'weather.js', 'manifest.webmanifest', 'peaks.json', 'huts.json',
+  './', 'index.html', 'style.css', 'app.js', 'team.js', 'trip.js', 'weather.js', 'manifest.webmanifest', 'peaks.json', 'huts.json',
   'vendor/maplibre-gl.js', 'vendor/maplibre-gl.css',
   'icons/yushan-180.png', 'icons/yushan-192.png', 'icons/yushan-512.png',
 ];
