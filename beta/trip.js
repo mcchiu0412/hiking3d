@@ -38,8 +38,17 @@ const tripRouter = TRIP_ROUTERS.brouter;
 let trips = store.get('trips', []); // [{ id, name, date: 'YYYY-MM-DD' or '', pace, days: [{ start: 'HH:MM', pts: [[lon, lat, height, 1 when reached by a straight line]] }] }]
 let trip = trips.find((t) => t.id === store.get('tripId', '')) || null;
 let tripDay = 0;
-const tripEdit = { mode: '', undo: [], busy: false, tapAt: 0, straight: false }; // straight: the next stretch is a straight line, for ways the trail data does not have // mode: '' | 'draw' | 'cut'
+const tripEdit = { mode: '', busy: false, tapAt: 0, straight: false }; // straight: the next stretch is a straight line, for ways the trail data does not have // mode: '' | 'draw' | 'cut'
 let tripMarks = [];
+// A day also keeps `via`: the places in pts of the points that were tapped, in order, and `lock`: the last point that
+// came from a file (-1 when none). Tapped points after `lock` can be moved or taken out at any time; the line between
+// two of them is worked out again. A file's own line is never worked out again.
+function tripNewDay() { return { start: '06:00', pts: [], via: [], lock: -1 }; }
+function tripDayFix(d) { // days kept by the first trial version have no via: their line counts as one from a file
+  if (!Array.isArray(d.via)) { d.lock = d.pts.length - 1; d.via = d.pts.length ? [d.pts.length - 1] : []; }
+  if (typeof d.lock !== 'number') d.lock = -1;
+}
+for (const t of trips) t.days.forEach(tripDayFix);
 
 function tripSave() {
   if (!store.set('trips', trips)) toast('儲存空間不足，行程沒有存下來。', 6000);
@@ -110,15 +119,33 @@ function tripDraw() {
     if (d.pts.length) {
       const el = document.createElement('div');
       el.className = 'tripday' + (k === tripDay ? ' on' : ''); el.textContent = String(k + 1); el.style.background = c;
+      el.addEventListener('click', (e) => { // the day's flag picks the day, also while drawing
+        e.stopPropagation(); tripEdit.tapAt = Date.now();
+        if (tripEdit.busy || k === tripDay) return;
+        tripDay = k; tripBar(); tripDraw(); if (!$('sheet-route').hidden) tripRender();
+        if (tripEdit.mode === 'draw') toast(`現在改的是第 ${k + 1} 天。`);
+      });
       tripMarks.push(new maplibregl.Marker({ element: el, anchor: 'bottom', opacityWhenCovered: '1' }).setLngLat([d.pts[0][0], d.pts[0][1]]).addTo(map));
     }
   });
-  if (trip && tripEdit.mode === 'draw') { // where the next stretch starts from
-    const d = trip.days[tripDay], p = d && d.pts[d.pts.length - 1];
-    if (p) {
-      const el = document.createElement('div'); el.className = 'tripend';
-      tripMarks.push(new maplibregl.Marker({ element: el, opacityWhenCovered: '1' }).setLngLat([p[0], p[1]]).addTo(map));
-    }
+  if (trip && tripEdit.mode === 'draw') { // the tapped points of the day being drawn: drag one to move it, tap it to take it out
+    const d = trip.days[tripDay];
+    d.via.forEach((i, j) => {
+      const p = d.pts[i];
+      if (!p || i <= d.lock) return;
+      const el = document.createElement('div');
+      el.className = 'tripvia' + (j === d.via.length - 1 ? ' last' : '');
+      const mk = new maplibregl.Marker({ element: el, draggable: true, opacityWhenCovered: '1' }).setLngLat([p[0], p[1]]).addTo(map);
+      let dragged = 0;
+      mk.on('dragstart', () => { dragged = 1; tripEdit.tapAt = Date.now() + 1500; });
+      mk.on('dragend', () => { const c = mk.getLngLat(); tripEdit.tapAt = Date.now(); setTimeout(() => { dragged = 0; }, 400); tripRebuild(j, [c.lng, c.lat]); });
+      el.addEventListener('click', (e) => {
+        e.stopPropagation(); tripEdit.tapAt = Date.now();
+        if (dragged || tripEdit.busy) return;
+        if (confirm('刪除這個點？')) tripRebuild(j, null);
+      });
+      tripMarks.push(mk);
+    });
   }
   src.setData({ type: 'FeatureCollection', features: fs });
 }
@@ -152,7 +179,7 @@ function tripRender() {
       const km = t.days.reduce((a, d) => { for (let i = 1; i < d.pts.length; i++) a += dist(d.pts[i - 1], d.pts[i]); return a; }, 0);
       s.textContent = `${t.days.length} 天・${(km / 1000).toFixed(1)} km` + (t.date ? '・' + t.date.replace(/-/g, '/') + ' 出發' : '・日期未定');
       b.append(n, s);
-      b.addEventListener('click', () => { trip = t; tripDay = 0; tripSave(); tripRender(); tripDraw(); tripFit(); });
+      b.addEventListener('click', () => { trip = t; t.days.forEach(tripDayFix); tripDay = 0; tripSave(); tripRender(); tripDraw(); tripFit(); });
       box.append(b);
     }
     return;
@@ -204,55 +231,86 @@ function tripBar() {
   for (let i = 1; i < d.pts.length; i++) km += dist(d.pts[i - 1], d.pts[i]);
   $('trip-bar-info').textContent = tripEdit.busy ? '沿步道連線中…' : draw ? `第 ${tripDay + 1} 天　${(km / 1000).toFixed(1)} km` : '點路線上的過夜點';
   $('trip-line').hidden = !draw; $('trip-line').textContent = tripEdit.straight ? '改沿路' : '改直線'; // the label says what the next press does
-  $('trip-undo').hidden = !draw; $('trip-undo').disabled = !tripEdit.undo.length || tripEdit.busy;
+  $('trip-undo').hidden = !draw; $('trip-undo').disabled = tripEdit.busy || !d.via.length || d.via[d.via.length - 1] <= d.lock;
   $('trip-here').disabled = tripEdit.busy;
   $('trip-done').textContent = draw ? '完成' : '取消';
 }
 function tripMode(mode) {
-  tripEdit.mode = trip ? mode : ''; tripEdit.undo = []; tripEdit.busy = false; tripEdit.straight = false;
+  tripEdit.mode = trip ? mode : ''; tripEdit.busy = false; tripEdit.straight = false;
   if (tripEdit.mode) {
     openSheet('');
     if (real.on) setRealView(false);
     const d = trip.days[tripDay], prev = trip.days[tripDay - 1];
     if (mode === 'draw' && !d.pts.length && prev && prev.pts.length) { // a new day sets out from where the last one ended
-      d.pts.push(prev.pts[prev.pts.length - 1].slice(0, 3));
+      d.pts.push(prev.pts[prev.pts.length - 1].slice(0, 3)); d.via = [0]; d.lock = -1;
       map.easeTo({ center: [d.pts[0][0], d.pts[0][1]], duration: 500 });
     }
-    toast(mode === 'draw' ? (d.pts.length ? '點地圖上的下一個地點，會沿步道連過去。' : '點地圖上的出發點，再點下一個地點。') : '點路線上要過夜的地方，後面的路線會變成下一天。', 6000);
+    toast(mode === 'draw' ? (d.pts.length ? '點地圖加下一個點。圓點可以拖去改位置，點一下圓點可刪除。' : '點地圖上的出發點，再點下一個地點。') : '點路線上要過夜的地方，後面的路線會變成下一天。', 6000);
   }
   tripBar(); tripDraw();
   if (!tripEdit.mode && trip) { tripSave(); }
+}
+// The line from one place to the next: along the trails, or straight where asked or where no trail is known.
+async function tripSeg(from, to, straight) { // -> { pts: the points after `from`, why: said when it had to be straight }
+  let line = null, why = '';
+  if (!straight) try {
+    line = await tripRouter.route(from, to);
+    if (dist(line[0], from) > TRIP_SNAP || dist(line[line.length - 1], to) > TRIP_SNAP) { line = null; why = '這附近沒有步道資料，這一段以直線相連。'; }
+  } catch (e) { why = e && e.nodata ? '這附近沒有步道資料，這一段以直線相連。' : '連不上路徑服務，這一段以直線相連。'; }
+  if (line) {
+    if (line.length > 1 && dist(line[0], from) < 2) line.shift();
+    return { pts: line, why: '' };
+  }
+  const e = groundEle(to[0], to[1]);
+  return { pts: [[to[0], to[1], e == null ? null : Math.round(e), 1]], why };
 }
 async function tripAddPoint(p) {
   const d = trip.days[tripDay];
   if (tripEdit.busy) return;
   const to = [+p[0].toFixed(6), +p[1].toFixed(6)];
-  if (!d.pts.length) { d.pts.push([to[0], to[1], groundEle(to[0], to[1])]); tripEdit.undo.push(0); tripBar(); tripDraw(); return; }
-  const from = d.pts[d.pts.length - 1], before = d.pts.length, own = trip, day = tripDay;
+  if (!d.pts.length) { d.pts.push([to[0], to[1], groundEle(to[0], to[1])]); d.via = [0]; d.lock = -1; tripSave(); tripBar(); tripDraw(); return; }
+  const from = d.pts[d.pts.length - 1], own = trip, day = tripDay;
   if (dist(from, to) < 5) return;
   tripEdit.busy = true; tripBar();
-  let line = null, why = '';
-  if (!tripEdit.straight) try {
-    line = await tripRouter.route(from, to);
-    if (dist(line[0], from) > TRIP_SNAP || dist(line[line.length - 1], to) > TRIP_SNAP) { line = null; why = '這附近沒有步道資料，這一段以直線相連。'; }
-  } catch (e) { why = e && e.nodata ? '這附近沒有步道資料，這一段以直線相連。' : '連不上路徑服務，這一段以直線相連。'; }
-  if (trip !== own || tripDay !== day || tripEdit.mode !== 'draw') { tripEdit.busy = false; tripBar(); return; } // left while the answer was on its way
-  if (line) {
-    if (dist(line[0], from) < 2) line.shift();
-    for (const q of line) d.pts.push(q);
-  } else {
-    const e = groundEle(to[0], to[1]);
-    d.pts.push([to[0], to[1], e == null ? null : Math.round(e), 1]);
-    if (why) toast(why, 5000);
-  }
-  tripEdit.undo.push(before);
+  const r = await tripSeg(from, to, tripEdit.straight);
   tripEdit.busy = false;
+  if (trip !== own || tripDay !== day || tripEdit.mode !== 'draw') { tripBar(); return; } // left while the answer was on its way
+  for (const q of r.pts) d.pts.push(q);
+  d.via.push(d.pts.length - 1);
+  if (r.why) toast(r.why, 5000);
   tripSave(); tripBar(); tripDraw();
 }
-function tripUndo() {
-  if (tripEdit.busy || !tripEdit.undo.length) return;
-  trip.days[tripDay].pts.length = tripEdit.undo.pop();
+// Tapped point j of the day moves to p, or is taken out when p is null; the line to its neighbours is worked out again.
+async function tripRebuild(j, p) {
+  const d = trip.days[tripDay], v = d.via, P = d.pts, last = v.length - 1, own = trip, day = tripDay;
+  if (tripEdit.busy || j < 0 || j > last || v[j] <= d.lock) { tripDraw(); return; }
+  if (!p && v.length === 1) { d.pts = []; d.via = []; d.lock = -1; tripSave(); tripBar(); tripDraw(); return; }
+  const lo = j > 0 ? v[j - 1] : -1, hi = j < last ? v[j + 1] : P.length - 1;
+  const a = lo >= 0 ? P[lo] : null, b = j < last ? P[hi] : null;
+  const straight = (i0, i1) => i1 - i0 === 1 && P[i1][3] === 1; // a stretch that was straight stays straight
+  let mid = [], at = -1, why = '';
+  tripEdit.busy = true; tripBar();
+  if (p) {
+    const to = [+p[0].toFixed(6), +p[1].toFixed(6)];
+    if (a) { const r = await tripSeg(a, to, straight(lo, v[j])); mid = r.pts; why = r.why; }
+    else mid = [[to[0], to[1], groundEle(to[0], to[1])]];
+    at = mid.length - 1;
+    if (b) { const r = await tripSeg(mid[at], b, straight(v[j], hi)); mid = mid.concat(r.pts); why = why || r.why; }
+  } else if (a && b) { const r = await tripSeg(a, b, false); mid = r.pts; why = r.why; }
+  tripEdit.busy = false;
+  if (trip !== own || tripDay !== day || d.pts !== P || d.via !== v) { tripBar(); tripDraw(); return; }
+  const start = lo + 1, end = b ? (mid.length ? hi : hi - 1) : P.length - 1; // with nothing new in front of it, the next tapped point stays as it is
+  const delta = mid.length - (end - start + 1);
+  P.splice(start, end - start + 1, ...mid);
+  d.via = v.slice(0, j).concat(p ? [start + at] : [], v.slice(j + 1).map((x) => x + delta));
+  if (P.length && P[0].length > 3) P[0] = P[0].slice(0, 3);
+  if (why) toast(why, 5000);
   tripSave(); tripBar(); tripDraw();
+}
+function tripUndo() { // the last tapped point goes
+  const d = trip.days[tripDay];
+  if (tripEdit.busy || !d.via.length) return;
+  tripRebuild(d.via.length - 1, null);
 }
 function tripCut(p) {
   let best = null;
@@ -262,9 +320,13 @@ function tripCut(p) {
   const d = trip.days[best.k];
   if (best.i < 1 || best.i > d.pts.length - 2) { toast('過夜點要在路線中間，不能在頭尾。'); return; }
   if (trip.days.length >= TRIP_MAX_DAYS) { toast(`最多 ${TRIP_MAX_DAYS} 天。`); return; }
-  const rest = d.pts.slice(best.i).map((q, j) => (j === 0 ? q.slice(0, 3) : q));
-  d.pts.length = best.i + 1;
-  trip.days.splice(best.k + 1, 0, { start: '06:00', pts: rest });
+  const i = best.i, rest = d.pts.slice(i).map((q, j) => (j === 0 ? q.slice(0, 3) : q)), v = d.via, lock = d.lock;
+  const next = { start: '06:00', pts: rest, via: v.filter((x) => x > i).map((x) => x - i), lock: i < lock ? lock - i : -1 };
+  if (i >= lock) next.via.unshift(0);
+  d.pts.length = i + 1;
+  d.via = i <= lock ? [i] : v.filter((x) => x < i).concat([i]);
+  d.lock = Math.min(lock, i);
+  trip.days.splice(best.k + 1, 0, next);
   tripDay = best.k + 1;
   toast(`已切開：第 ${best.k + 1} 天在這裡過夜，後面是第 ${best.k + 2} 天。`, 5000);
   tripMode('');
@@ -281,7 +343,7 @@ map.on('click', (e) => tripTap([e.lngLat.lng, e.lngLat.lat]));
 { // a short touch that does not move counts as a tap, in case the map does not report it
   const box = map.getCanvasContainer();
   let t0 = null;
-  box.addEventListener('touchstart', (e) => { t0 = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() } : null; }, { passive: true });
+  box.addEventListener('touchstart', (e) => { t0 = e.touches.length === 1 && !(e.target.closest && e.target.closest('.maplibregl-marker')) ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() } : null; }, { passive: true });
   box.addEventListener('touchmove', (e) => { if (t0 && Math.hypot(e.touches[0].clientX - t0.x, e.touches[0].clientY - t0.y) > 10) t0 = null; }, { passive: true });
   box.addEventListener('touchend', () => {
     const t = t0; t0 = null;
@@ -303,7 +365,7 @@ function tripThin(pts) {
 function tripSetDayLine(pts, name) {
   const d = trip.days[tripDay];
   if (d.pts.length > 1 && !confirm(`第 ${tripDay + 1} 天已經有路線，要換成「${name}」？`)) return;
-  d.pts = tripThin(pts);
+  d.pts = tripThin(pts); d.lock = d.pts.length - 1; d.via = [d.lock];
   tripChanged(); tripFit();
   toast(`已放進第 ${tripDay + 1} 天。整趟一條線的話，按「切過夜點」分成多天。`, 6000);
 }
@@ -315,7 +377,7 @@ document.querySelector('#tabs [data-sheet=route]').addEventListener('click', () 
 $('trip-new').addEventListener('click', () => {
   const name = (prompt('行程名稱', '') || '').trim().slice(0, 30);
   if (!name) return;
-  trip = { id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), name, date: '', pace: 1, days: [{ start: '06:00', pts: [] }] };
+  trip = { id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), name, date: '', pace: 1, days: [tripNewDay()] };
   trips.unshift(trip); tripDay = 0;
   tripChanged();
 });
@@ -334,7 +396,7 @@ $('trip-date').addEventListener('change', () => { trip.date = $('trip-date').val
 $('trip-pace').addEventListener('change', () => { trip.pace = +$('trip-pace').value || 1; tripChanged(); });
 $('trip-add').addEventListener('click', () => {
   if (trip.days.length >= TRIP_MAX_DAYS) return;
-  trip.days.push({ start: '06:00', pts: [] }); tripDay = trip.days.length - 1;
+  trip.days.push(tripNewDay()); tripDay = trip.days.length - 1;
   tripChanged();
 });
 $('trip-fit').addEventListener('click', () => { tripFit(); openSheet(''); });
@@ -358,7 +420,7 @@ $('trip-nav').addEventListener('click', () => {
 });
 $('trip-day-del').addEventListener('click', () => {
   const d = trip.days[tripDay];
-  if (d.pts.length > 1) { if (!confirm(`清除第 ${tripDay + 1} 天的路線？`)) return; d.pts = []; }
+  if (d.pts.length > 1) { if (!confirm(`清除第 ${tripDay + 1} 天的路線？`)) return; d.pts = []; d.via = []; d.lock = -1; }
   else if (trip.days.length > 1) { trip.days.splice(tripDay, 1); tripDay = Math.max(0, tripDay - 1); }
   tripChanged();
 });
