@@ -365,7 +365,10 @@ function tripRender() {
       }
       row.append(tb);
     }
-    row.addEventListener('click', () => { tripDay = k; tripRender(); tripDraw(); });
+    row.addEventListener('click', () => { // the day's own box of buttons comes into view: the tap visibly did something
+      tripDay = k; tripRender(); tripDraw();
+      $('trip-day-title').parentElement.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    });
     box.append(row);
   });
   const d = trip.days[tripDay], has = d.pts.length > 1;
