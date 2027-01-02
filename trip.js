@@ -149,6 +149,34 @@ function tripClock(start, hours) { // 'HH:MM' + hours -> 'HH:MM', with the days 
   return String(Math.floor(r / 60)).padStart(2, '0') + ':' + String(r % 60).padStart(2, '0') + (day ? `（+${day} 天）` : '');
 }
 
+/* ---------- the day's timetable: its tapped points with the time each is reached ---------- */
+let tripNamesAsked = false;
+function tripPlaceName(p) { // a summit, hut or camp known to the app within 200 m; '' when none
+  if (!peaks.list) {
+    if (!tripNamesAsked) { tripNamesAsked = true; loadPeaks().then(() => { if (peaks.list && !$('sheet-route').hidden && !$('route-pane-trip').hidden) tripRender(); }); }
+    return '';
+  }
+  let best = '', bm = 200;
+  for (const q of peaks.list) {
+    if (q[4] === 3 || !q[3] || Math.abs(q[1] - p[1]) > 0.003 || Math.abs(q[0] - p[0]) > 0.003) continue; // not water sources
+    const m = dist(q, p);
+    if (m < bm) { bm = m; best = q[3]; }
+  }
+  return best;
+}
+function tripStops(d, w) { // [{ h: hours from the start, km, ele, label }] for the start, every tapped point and the end
+  const P = d.pts, n = P.length, cum = new Float64Array(n);
+  for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + dist(P[i - 1], P[i]);
+  const idx = Array.from(new Set([0].concat(d.via, [n - 1]))).filter((i) => i >= 0 && i < n).sort((a, b) => a - b);
+  const step = w.pos.length > 1 ? w.pos[1][2] - w.pos[0][2] : 1;
+  return idx.map((i) => {
+    const k = Math.min(w.pos.length - 1, Math.round(cum[i] / step)), j = d.via.indexOf(i), name = tripPlaceName(P[i]);
+    const tag = i === 0 ? '起點' : i === n - 1 ? '終點' : '';
+    const num = j >= 0 && i > d.lock ? `第 ${d.lock >= 0 ? j : j + 1} 點` : '經過點';
+    return { h: w.time[k], km: cum[i] / 1000, ele: Math.round(w.ele[k]), label: tag ? tag + (name ? '・' + name : '') : name || num };
+  });
+}
+
 /* ---------- on the map ---------- */
 function tripDraw() {
   const src = map.getSource('trip');
@@ -303,6 +331,15 @@ function tripRender() {
       s.textContent = `${(w.total / 1000).toFixed(1)} km　↑${Math.round(w.up)}　↓${Math.round(w.down)} m　步行 ${tripSpan(w.hours)}　${tripClock(d.start, w.hours)} 到`;
     } else s.textContent = '還沒有路線';
     row.append(n, tm, s);
+    if (w) { // the day as a timetable
+      const tb = document.createElement('div');
+      tb.className = 'tplan';
+      for (const st of tripStops(d, w)) {
+        const c = [tripClock(d.start, st.h), st.label, st.km.toFixed(1) + ' km', st.ele + ' m'].map((x) => { const e = document.createElement('i'); e.textContent = x; return e; });
+        tb.append(...c);
+      }
+      row.append(tb);
+    }
     row.addEventListener('click', () => { tripDay = k; tripRender(); tripDraw(); });
     box.append(row);
   });

@@ -409,3 +409,8 @@ body.real .maplibregl-ctrl-scale { display: none; } /* a scale bar means nothing
   background: linear-gradient(#111, #111) center / 2px 100% no-repeat, linear-gradient(#111, #111) center / 100% 2px no-repeat; filter: drop-shadow(0 0 1.5px #fff) drop-shadow(0 0 1.5px #fff); }
 body.tripedit .sim { display: none; } /* the picked-place finger has no part in drawing a trip line */
 body.tripedit #toast { bottom: 128px; } /* above the drawing bar, not over its buttons */
+.tplan { grid-column: 1 / -1; display: grid; grid-template-columns: auto 1fr auto auto; gap: 3px 10px; margin-top: 4px; padding-top: 6px; border-top: 1px solid #c9d6cf; font-size: calc(14px * var(--fs)); }
+.tplan i { font-style: normal; white-space: nowrap; }
+.tplan i:nth-child(4n+1) { font-weight: 700; font-variant-numeric: tabular-nums; }
+.tplan i:nth-child(4n+2) { white-space: normal; overflow-wrap: anywhere; }
+.tplan i:nth-child(4n+3), .tplan i:nth-child(4n) { text-align: right; color: #45564d; font-size: calc(12.5px * var(--fs)); align-self: center; }
