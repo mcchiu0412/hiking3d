@@ -406,3 +406,4 @@ body.real .maplibregl-ctrl-scale { display: none; } /* a scale bar means nothing
 #trip-bar .btn[hidden] { display: none; }
 #trip-cross { position: absolute; left: 50%; top: 50%; width: 34px; height: 34px; margin: -17px 0 0 -17px; z-index: 3; pointer-events: none;
   background: linear-gradient(#111, #111) center / 2px 100% no-repeat, linear-gradient(#111, #111) center / 100% 2px no-repeat; filter: drop-shadow(0 0 1.5px #fff) drop-shadow(0 0 1.5px #fff); }
+body.tripedit .sim { display: none; } /* the picked-place finger has no part in drawing a trip line */
