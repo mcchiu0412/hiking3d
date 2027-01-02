@@ -171,6 +171,7 @@ function tripPlaceName(p) { // a summit, hut or camp known to the app within 200
 // A point's own name is kept on the point: [lon, lat, height, 1 when reached by a straight line, name].
 function tripNameOf(p) { return (p && typeof p[4] === 'string' && p[4]) || ''; }
 function tripCarryName(from, to) { const nm = tripNameOf(from); if (nm && to) { if (to.length < 4) to[3] = 0; to[4] = nm; } } // a point worked out again keeps the name of the one it replaces
+function tripSetName(p, nm) { if (nm && p && !tripNameOf(p)) { if (p.length < 4) p[3] = 0; p[4] = String(nm).trim().slice(0, 20); } } // a name that came with the point, e.g. from a search
 function tripAskName(d, i) {
   const p = d.pts[i];
   if (!p) return;
@@ -446,11 +447,11 @@ async function tripSeg(from, to, straight) { // -> { pts: the points after `from
   const e = groundEle(to[0], to[1]);
   return { pts: [[to[0], to[1], e == null ? null : Math.round(e), 1]], why };
 }
-async function tripAddPoint(p) {
+async function tripAddPoint(p, name) {
   const d = trip.days[tripDay];
   if (tripEdit.busy) return;
   const to = [+p[0].toFixed(6), +p[1].toFixed(6)];
-  if (!d.pts.length) { d.pts.push([to[0], to[1], groundEle(to[0], to[1])]); d.via = [0]; d.lock = -1; tripSave(); tripBar(); tripDraw(); return; }
+  if (!d.pts.length) { d.pts.push([to[0], to[1], groundEle(to[0], to[1])]); tripSetName(d.pts[0], name); d.via = [0]; d.lock = -1; tripSave(); tripBar(); tripDraw(); return; }
   const from = d.pts[d.pts.length - 1], own = trip, day = tripDay;
   if (dist(from, to) < 5) return;
   tripEdit.busy = true; tripBar();
@@ -459,6 +460,7 @@ async function tripAddPoint(p) {
   if (trip !== own || tripDay !== day || tripEdit.mode !== 'draw') { tripBar(); return; } // left while the answer was on its way
   for (const q of r.pts) d.pts.push(q);
   d.via.push(d.pts.length - 1);
+  tripSetName(d.pts[d.pts.length - 1], name);
   if (r.why) toast(r.why, 5000);
   tripSave(); tripBar(); tripDraw();
 }
@@ -494,10 +496,10 @@ async function tripRebuild(j, p) {
   tripSave(); tripBar(); tripDraw();
 }
 // A new tapped point right after tapped point j: the line from j to the new point and on to the next one.
-async function tripInsert(j, p) {
+async function tripInsert(j, p, name) {
   const d = trip.days[tripDay], v = d.via, P = d.pts, own = trip, day = tripDay;
   if (tripEdit.busy) return;
-  if (j < 0 || j >= v.length - 1) { tripEdit.sel = -1; return tripAddPoint(p); } // after the last one: simply the next point
+  if (j < 0 || j >= v.length - 1) { tripEdit.sel = -1; return tripAddPoint(p, name); } // after the last one: simply the next point
   const lo = v[j], hi = v[j + 1], to = [+p[0].toFixed(6), +p[1].toFixed(6)];
   if (dist(P[lo], to) < 5 || dist(P[hi], to) < 5) return;
   tripEdit.busy = true; tripBar();
@@ -506,6 +508,7 @@ async function tripInsert(j, p) {
   if (trip !== own || tripDay !== day || d.pts !== P || d.via !== v || tripEdit.mode !== 'draw') { tripBar(); tripDraw(); return; }
   const mid = r1.pts.concat(r2.pts), delta = mid.length - (hi - lo);
   tripCarryName(P[hi], mid[mid.length - 1]);
+  tripSetName(mid[r1.pts.length - 1], name);
   P.splice(lo + 1, hi - lo, ...mid);
   d.via = v.slice(0, j + 1).concat([lo + r1.pts.length], v.slice(j + 1).map((x) => x + delta));
   tripEdit.sel = j + 1; // the new point stays picked: it can be dragged, taken out, or followed by another
@@ -541,14 +544,14 @@ function tripCut(p) {
   tripMode('');
   tripChanged();
 }
-function tripTap(p) { // one tap, whichever way it arrived
+function tripTap(p, name) { // one tap, whichever way it arrived; name: what the place is called, when that is known
   if (!tripEdit.mode || !trip) return;
   const now = Date.now();
   if (now - tripEdit.tapAt < 450) return;
   tripEdit.tapAt = now;
   if (tripEdit.mode === 'cut') tripCut(p);
-  else if (tripEdit.sel >= 0) tripInsert(tripEdit.sel, p); // with a point picked, the new one goes in right after it
-  else tripAddPoint(p);
+  else if (tripEdit.sel >= 0) tripInsert(tripEdit.sel, p, name); // with a point picked, the new one goes in right after it
+  else tripAddPoint(p, name);
 }
 map.on('click', (e) => tripTap([e.lngLat.lng, e.lngLat.lat]));
 { // a short touch that does not move counts as a tap, in case the map does not report it
@@ -682,7 +685,9 @@ map.on('move', () => { if (tripEdit.mode) tripCrossPut(); });
 $('trip-here').addEventListener('click', () => { // the cross: exact, and the finger is not in the way
   const c = map.unproject(tripCrossAt());
   tripEdit.tapAt = 0;
-  tripTap([c.lng, c.lat]);
+  // A place found by search sits under the cross: the point takes the place's name and its exact position.
+  const found = sim && simName && dist(sim, [c.lng, c.lat]) < 150;
+  tripTap(found ? [sim[0], sim[1]] : [c.lng, c.lat], found ? simName : '');
 });
 $('trip-done').addEventListener('click', () => { tripMode(''); openSheet('route'); tripPane('trip'); });
 
