@@ -389,7 +389,7 @@ body.real .maplibregl-ctrl-scale { display: none; } /* a scale bar means nothing
 #route-seg button.on { background: #1f6f54; border-color: #1f6f54; color: #fff; }
 #route-seg { margin-bottom: 10px; }
 #trip-date, .tday input { font: inherit; padding: 8px; border-radius: 8px; border: 1px solid #b9c6bf; background: #fff; min-width: 0; }
-.tday { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; align-items: center; width: 100%; text-align: left; font: inherit; margin: 0 0 8px; padding: 8px 10px; border: 2.5px solid #9fb0a7; border-left: 9px solid #9fb0a7; border-radius: 14px; background: #fff; color: inherit; }
+.tday { display: grid; grid-template-columns: auto auto 1fr; gap: 4px 8px; align-items: center; width: 100%; text-align: left; font: inherit; margin: 0 0 8px; padding: 8px 10px; border: 2.5px solid #9fb0a7; border-left: 9px solid #9fb0a7; border-radius: 14px; background: #fff; color: inherit; }
 .tday.on { border-top-color: #1f6f54; border-right-color: #1f6f54; border-bottom-color: #1f6f54; background: #e6f2ec; }
 .tday span { grid-column: 1 / -1; font-size: calc(13px * var(--fs)); color: #45564d; }
 #trip-sum { margin: 6px 0; font-weight: 600; }
@@ -423,3 +423,7 @@ body.tripedit #toast { top: 44px; bottom: auto; left: 10px; transform: none; max
 #trip-pick .empty { color: #5b6b63; margin: 4px 0 8px; }
 .allfiles { align-self: center; color: #45564d; font-size: calc(12.5px * var(--fs)); text-decoration: underline; padding: 8px 2px; }
 #trip-pick .allfiles { display: inline-block; margin-left: 8px; }
+#trip-days .tday { grid-template-columns: auto 1fr; }
+#trip-days .tday input { order: -1; justify-self: start; } /* the start time comes first, at the left: away from the right edge where the thumb scrolls */
+#trip-list .tday, #trip-pick .tday { grid-template-columns: 1fr; }
+#trip-open .tbox { scroll-margin-top: 8px; }
