@@ -3,7 +3,7 @@
 
 // Shown on the map. major.minor.patch: 0.x while the app is still being tested; minor goes up with a new feature
 // (patch back to 0), patch with a correction only. Raise it with every release, together with the three ?v= in index.html.
-const APP_VERSION = 'v0.21.0-beta3';
+const APP_VERSION = 'v0.21.0-beta4';
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -2184,7 +2184,7 @@ map.on('click', () => openSheet(''));
 // on the phone single taps did not arrive.)
 let panPick = false, panTold = false;
 map.on('move', (e) => {
-  if (!birdOn || real.on || !e.originalEvent) return; // only what the user's own fingers do
+  if (!birdOn || real.on || !e.originalEvent || document.body.classList.contains('tripedit')) return; // only what the user's own fingers do; not while a trip line is being drawn
   const box = map.getContainer();
   const c = map.unproject([box.clientWidth / 2, box.clientHeight * BIRD_Y]);
   sim = [+c.lng.toFixed(6), +c.lat.toFixed(6)];
