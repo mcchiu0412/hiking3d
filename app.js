@@ -3,7 +3,7 @@
 
 // Shown on the map. major.minor.patch: 0.x while the app is still being tested; minor goes up with a new feature
 // (patch back to 0), patch with a correction only. Raise it with every release, together with the three ?v= in index.html.
-const APP_VERSION = 'v0.21.0-beta4';
+const APP_VERSION = 'v0.21.0-beta5';
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -923,8 +923,9 @@ const simMarker = new maplibregl.Marker({ element: simEl, opacityWhenCovered: '1
 function viewPos() { return sim || (fix && fix.p) || null; }
 function renderPick() {
   const b = $('b-pick');
-  b.textContent = sim ? '原位' : '搜尋';
-  b.classList.toggle('on', !!sim);
+  const back = !!sim && !document.body.classList.contains('tripedit'); // while a trip line is drawn the button always searches
+  b.textContent = back ? '原位' : '搜尋';
+  b.classList.toggle('on', back);
 }
 function setSim(p, name) {
   sim = p;
@@ -2203,7 +2204,7 @@ const panDone = () => {
 map.on('moveend', panDone);
 $('b-pick').addEventListener('click', () => {
   ensureCompass();
-  if (sim) { // 原位: back to my own position, in bird's-eye view from the south
+  if (sim && !document.body.classList.contains('tripedit')) { // 原位: back to my own position, in bird's-eye view from the south
     setSim(null);
     if (fix) { setBirdTurn(false); birdseye(); toast('已回到你的位置。'); }
     else toast('已清除選定地點。尚未定位，無法回到你的位置。', 5000);
