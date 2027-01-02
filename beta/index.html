@@ -22,7 +22,7 @@
 <link rel="apple-touch-icon" href="icons/yushan-180.png">
 <link rel="icon" href="icons/yushan-192.png">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=0.21.0b17">
+<link rel="stylesheet" href="style.css?v=0.21.0b18">
 </head>
 <body>
 <header id="stats">
@@ -104,7 +104,7 @@
     <h3>我的路線</h3>
     <div id="route-list"></div>
     <div class="btns">
-      <label class="btn primary">加入 GPX 檔<input id="gpx-file" type="file" multiple hidden></label>
+      <label class="btn primary">加入 GPX 檔<input id="gpx-file" type="file" accept=".gpx,application/gpx+xml" multiple hidden></label>
     </div>
     <p class="hint">導航時顯示剩餘距離與爬升，離開路線超過 50 公尺會提醒。</p>
     </div>
@@ -131,11 +131,15 @@
           <h3 id="trip-day-title">第 1 天的路線</h3>
           <div class="btns">
             <button class="btn primary" id="trip-draw" type="button">在地圖上畫線</button>
-            <label class="btn">加入 GPX 檔<input id="trip-gpx" type="file" hidden></label>
-            <button class="btn" id="trip-use" type="button">用選取的路線</button>
+            <button class="btn" id="trip-add-gpx" type="button">加入 GPX</button>
             <button class="btn" id="trip-cut" type="button">切過夜點</button>
             <button class="btn" id="trip-nav" type="button">用這天導航</button>
             <button class="btn danger" id="trip-day-del" type="button">刪除這一天</button>
+          </div>
+          <div id="trip-pick" hidden>
+            <p>從「我的路線」選一條：</p>
+            <div id="trip-pick-list"></div>
+            <label class="btn">從手機檔案選 GPX<input id="trip-gpx" type="file" accept=".gpx,application/gpx+xml" hidden></label>
           </div>
         </div>
         <div class="btns"><button class="btn" id="trip-ren" type="button">改名</button><button class="btn" id="trip-close" type="button">回行程列表</button><button class="btn danger" id="trip-del" type="button">刪除行程</button></div>
@@ -378,9 +382,9 @@
 </nav>
 
 <script src="vendor/maplibre-gl.js"></script>
-<script src="app.js?v=0.21.0b17"></script>
-<script src="team.js?v=0.21.0b17"></script>
-<script src="trip.js?v=0.21.0b17"></script>
-<script src="weather.js?v=0.21.0b17"></script>
+<script src="app.js?v=0.21.0b18"></script>
+<script src="team.js?v=0.21.0b18"></script>
+<script src="trip.js?v=0.21.0b18"></script>
+<script src="weather.js?v=0.21.0b18"></script>
 </body>
 </html>
