@@ -3,7 +3,7 @@
 
 // Shown on the map. major.minor.patch: 0.x while the app is still being tested; minor goes up with a new feature
 // (patch back to 0), patch with a correction only. Raise it with every release, together with the three ?v= in index.html.
-const APP_VERSION = 'v0.21.0-beta18';
+const APP_VERSION = 'v0.21.0-beta19';
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const EARTH_R = 6371008.8;
@@ -2318,7 +2318,9 @@ $('b-real').addEventListener('click', () => { ensureCompass(); ensureAudio(); st
   hold('hover-up', 1.15); hold('hover-down', 1 / 1.15);
 }
 $('opt-3d').addEventListener('change', () => { setRealView(false); set3d($('opt-3d').checked); });
-$('gpx-file').addEventListener('change', async (ev) => {
+// The file window is asked for GPX only, by its file type. What it then shows is up to the phone: where it does not
+// know GPX files as such they cannot be picked, so a second, unfiltered way in stands beside the first.
+for (const id of ['gpx-file', 'gpx-file-all']) $(id).addEventListener('change', async (ev) => {
   const files = Array.from(ev.target.files);
   ev.target.value = '';
   let last = null, bad = 0;
