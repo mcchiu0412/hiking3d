@@ -38,7 +38,7 @@ const tripRouter = TRIP_ROUTERS.brouter;
 let trips = store.get('trips', []); // [{ id, name, date: 'YYYY-MM-DD' or '', pace, days: [{ start: 'HH:MM', pts: [[lon, lat, height, 1 when reached by a straight line]] }] }]
 let trip = trips.find((t) => t.id === store.get('tripId', '')) || null;
 let tripDay = 0;
-const tripEdit = { mode: '', busy: false, tapAt: 0, straight: false }; // straight: the next stretch is a straight line, for ways the trail data does not have // mode: '' | 'draw' | 'cut'
+const tripEdit = { mode: '', sel: -1, busy: false, tapAt: 0, straight: false }; // straight: the next stretch is a straight line, for ways the trail data does not have // mode: '' | 'draw' | 'cut'
 let tripMarks = [];
 // A day also keeps `via`: the places in pts of the points that were tapped, in order, and `lock`: the last point that
 // came from a file (-1 when none). Tapped points after `lock` can be moved or taken out at any time; the line between
@@ -122,7 +122,7 @@ function tripDraw() {
       el.addEventListener('click', (e) => { // the day's flag picks the day, also while drawing
         e.stopPropagation(); tripEdit.tapAt = Date.now();
         if (tripEdit.busy || k === tripDay) return;
-        tripDay = k; tripBar(); tripDraw(); if (!$('sheet-route').hidden) tripRender();
+        tripDay = k; tripEdit.sel = -1; tripBar(); tripDraw(); if (!$('sheet-route').hidden) tripRender();
         if (tripEdit.mode === 'draw') toast(`現在改的是第 ${k + 1} 天。`);
       });
       tripMarks.push(new maplibregl.Marker({ element: el, anchor: 'bottom', opacityWhenCovered: '1' }).setLngLat([d.pts[0][0], d.pts[0][1]]).addTo(map));
@@ -134,15 +134,17 @@ function tripDraw() {
       const p = d.pts[i];
       if (!p || i <= d.lock) return;
       const el = document.createElement('div');
-      el.className = 'tripvia' + (j === d.via.length - 1 ? ' last' : '');
+      el.className = 'tripvia' + (j === d.via.length - 1 ? ' last' : '') + (j === tripEdit.sel ? ' sel' : '');
+      el.textContent = String(d.lock >= 0 ? j : j + 1); el.style.borderColor = TRIP_COL[tripDay % TRIP_COL.length];
       const mk = new maplibregl.Marker({ element: el, draggable: true, opacityWhenCovered: '1' }).setLngLat([p[0], p[1]]).addTo(map);
       let dragged = 0;
       mk.on('dragstart', () => { dragged = 1; tripEdit.tapAt = Date.now() + 1500; });
-      mk.on('dragend', () => { const c = mk.getLngLat(); tripEdit.tapAt = Date.now(); setTimeout(() => { dragged = 0; }, 400); tripRebuild(j, [c.lng, c.lat]); });
+      mk.on('dragend', () => { const c = mk.getLngLat(); tripEdit.tapAt = Date.now(); setTimeout(() => { dragged = 0; }, 400); tripEdit.sel = -1; tripRebuild(j, [c.lng, c.lat]); });
       el.addEventListener('click', (e) => {
         e.stopPropagation(); tripEdit.tapAt = Date.now();
         if (dragged || tripEdit.busy) return;
-        if (confirm('刪除這個點？')) tripRebuild(j, null);
+        tripEdit.sel = tripEdit.sel === j ? -1 : j; // a tap picks the point: the bar then offers to take it out
+        tripBar(); tripDraw();
       });
       tripMarks.push(mk);
     });
@@ -272,14 +274,18 @@ function tripBar() {
   const d = trip.days[tripDay], draw = tripEdit.mode === 'draw';
   let km = 0;
   for (let i = 1; i < d.pts.length; i++) km += dist(d.pts[i - 1], d.pts[i]);
-  $('trip-bar-info').textContent = tripEdit.busy ? '沿步道連線中…' : draw ? `第 ${tripDay + 1} 天　${(km / 1000).toFixed(1)} km` : '點路線上的過夜點';
-  $('trip-line').hidden = !draw; $('trip-line').textContent = tripEdit.straight ? '改沿路' : '改直線'; // the label says what the next press does
-  $('trip-undo').hidden = !draw; $('trip-undo').disabled = tripEdit.busy || !d.via.length || d.via[d.via.length - 1] <= d.lock;
+  const sel = draw && tripEdit.sel >= 0 && tripEdit.sel < d.via.length && d.via[tripEdit.sel] > d.lock;
+  if (!sel) tripEdit.sel = -1;
+  $('trip-bar-info').textContent = tripEdit.busy ? '沿步道連線中…' : sel ? `已選第 ${d.lock >= 0 ? tripEdit.sel : tripEdit.sel + 1} 點：可拖動改位置` : draw ? `第 ${tripDay + 1} 天　${(km / 1000).toFixed(1)} km` : '點路線上的過夜點';
+  $('trip-pt-del').hidden = !sel; $('trip-pt-no').hidden = !sel; $('trip-pt-del').disabled = tripEdit.busy;
+  $('trip-here').hidden = sel;
+  $('trip-line').hidden = !draw || sel; $('trip-line').textContent = tripEdit.straight ? '改沿路' : '改直線'; // the label says what the next press does
+  $('trip-undo').hidden = !draw || sel; $('trip-undo').disabled = tripEdit.busy || !d.via.length || d.via[d.via.length - 1] <= d.lock;
   $('trip-here').disabled = tripEdit.busy;
   $('trip-done').textContent = draw ? '完成' : '取消';
 }
 function tripMode(mode) {
-  tripEdit.mode = trip ? mode : ''; tripEdit.busy = false; tripEdit.straight = false;
+  tripEdit.mode = trip ? mode : ''; tripEdit.busy = false; tripEdit.sel = -1; tripEdit.straight = false;
   if (tripEdit.mode) {
     openSheet('');
     if (real.on) setRealView(false);
@@ -291,7 +297,7 @@ function tripMode(mode) {
     }
     tripShowDay(mode === 'draw');
     const dots = d.via.some((i) => i > d.lock);
-    toast(mode === 'draw' ? (dots ? '點地圖加下一個點。圓點可以拖去改位置，點一下圓點可刪除。' : d.pts.length ? '點地圖加下一個點，會從這天路線的終點接過去。' : '點地圖上的出發點，再點下一個地點。') : '點路線上要過夜的地方，後面的路線會變成下一天。', 6000);
+    toast(mode === 'draw' ? (dots ? '點地圖加下一個點。有編號的圓點：拖動改位置，點一下可選取後刪除。' : d.pts.length ? '點地圖加下一個點，會從這天路線的終點接過去。' : '點地圖上的出發點，再點下一個地點。') : '點路線上要過夜的地方，後面的路線會變成下一天。', 6000);
   }
   tripBar(); tripDraw();
   if (!tripEdit.mode && trip) { tripSave(); }
@@ -329,7 +335,8 @@ async function tripAddPoint(p) {
 // Tapped point j of the day moves to p, or is taken out when p is null; the line to its neighbours is worked out again.
 async function tripRebuild(j, p) {
   const d = trip.days[tripDay], v = d.via, P = d.pts, last = v.length - 1, own = trip, day = tripDay;
-  if (tripEdit.busy || j < 0 || j > last || v[j] <= d.lock) { tripDraw(); return; }
+  tripEdit.sel = -1;
+  if (tripEdit.busy || j < 0 || j > last || v[j] <= d.lock) { tripBar(); tripDraw(); return; }
   if (!p && v.length === 1) { d.pts = []; d.via = []; d.lock = -1; tripSave(); tripBar(); tripDraw(); return; }
   const lo = j > 0 ? v[j - 1] : -1, hi = j < last ? v[j + 1] : P.length - 1;
   const a = lo >= 0 ? P[lo] : null, b = j < last ? P[hi] : null;
@@ -383,6 +390,7 @@ function tripTap(p) { // one tap, whichever way it arrived
   const now = Date.now();
   if (now - tripEdit.tapAt < 450) return;
   tripEdit.tapAt = now;
+  if (tripEdit.sel >= 0) { tripEdit.sel = -1; tripBar(); tripDraw(); return; } // a tap beside a picked point only lets go of it
   if (tripEdit.mode === 'draw') tripAddPoint(p); else tripCut(p);
 }
 map.on('click', (e) => tripTap([e.lngLat.lng, e.lngLat.lat]));
@@ -471,6 +479,8 @@ $('trip-day-del').addEventListener('click', () => {
   tripChanged();
 });
 $('trip-undo').addEventListener('click', tripUndo);
+$('trip-pt-del').addEventListener('click', () => { if (tripEdit.sel >= 0) tripRebuild(tripEdit.sel, null); });
+$('trip-pt-no').addEventListener('click', () => { tripEdit.sel = -1; tripBar(); tripDraw(); });
 $('trip-line').addEventListener('click', () => { tripEdit.straight = !tripEdit.straight; tripBar(); toast(tripEdit.straight ? '接下來每一段用直線相連。' : '接下來每一段沿道路或步道連線。'); });
 $('trip-here').addEventListener('click', () => { // the cross in the middle of the map: exact, and the finger is not in the way
   const box = map.getContainer(), c = map.unproject([box.clientWidth / 2, box.clientHeight / 2]);
