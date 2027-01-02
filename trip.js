@@ -149,25 +149,56 @@ function tripDraw() {
   }
   src.setData({ type: 'FeatureCollection', features: fs });
 }
+// Planning looks straight down, north up. The place can be far away and much higher than what the map shows now:
+// its terrain is not loaded yet and the camera would keep the old ground height and end up inside the mountain (a
+// blank screen). So the map first goes there from high up, and comes down once the height of the ground is known.
+function tripGo(center, zoom) {
+  if (real.on) setRealView(false);
+  setFollow(0); setBird(false); // bird's-eye shifts the middle of the screen: the cross would be off
+  const seq = ++fitSeq, t0 = Date.now();
+  const put = () => {
+    const g = is3d ? groundEle(center[0], center[1]) : 0;
+    map.setCenterClampedToGround(false);
+    map.jumpTo({ center, zoom: g == null ? Math.min(zoom, 12) : zoom, pitch: 0, bearing: 0, elevation: g || 0 });
+    map.setCenterClampedToGround(true);
+    return g != null;
+  };
+  const again = () => { // the height known at first may be a coarse one: set the view again as better ones arrive
+    if (seq !== fitSeq || Date.now() - t0 > 10000) return; // a touch on the map raises fitSeq: the user has taken over
+    const g = is3d ? groundEle(center[0], center[1]) : 0;
+    if (g != null && Math.abs(g - (map.transform.elevation || 0)) > 20 || map.getZoom() < zoom - 0.01) put();
+    setTimeout(again, 500);
+  };
+  put(); setTimeout(again, 500);
+}
+function tripBox(P) { // the view that holds all of these points
+  let w = 180, e = -180, s = 90, n = -90;
+  for (const p of P) { if (p[0] < w) w = p[0]; if (p[0] > e) e = p[0]; if (p[1] < s) s = p[1]; if (p[1] > n) n = p[1]; }
+  const box = map.getContainer(), wPx = Math.max(120, box.clientWidth - 110), hPx = Math.max(120, box.clientHeight - 230); // room for the buttons and the bar
+  const lat = (s + n) / 2, mx = (e - w) * RAD * EARTH_R * Math.cos(lat * RAD), my = (n - s) * RAD * EARTH_R;
+  const mpp = Math.max(mx / wPx, my / hPx, 0.5);
+  return { center: [(w + e) / 2, lat], zoom: Math.min(15.5, Math.log2(40075016.686 * Math.cos(lat * RAD) / (512 * mpp))) };
+}
 function tripFit() {
   if (!trip) return;
-  let w = 180, e = -180, s = 90, n = -90, any = false;
-  for (const d of trip.days) for (const p of d.pts) { any = true; if (p[0] < w) w = p[0]; if (p[0] > e) e = p[0]; if (p[1] < s) s = p[1]; if (p[1] > n) n = p[1]; }
-  if (!any) return;
-  if (real.on) setRealView(false);
-  map.fitBounds([[w, s], [e, n]], { padding: 60, maxZoom: 15.5, duration: 800 });
+  const P = [].concat(...trip.days.map((d) => d.pts));
+  if (!P.length) return;
+  const v = tripBox(P);
+  tripGo(v.center, v.zoom);
 }
-
 // The map goes to the chosen day's line: to go on drawing, to where the drawing stopped; to cut it, the whole line.
 function tripShowDay(toEnd) {
   const P = trip.days[tripDay].pts;
   if (!P.length) return;
-  const last = P[P.length - 1], bd = map.getBounds(), seen = (p) => bd.contains([p[0], p[1]]);
-  if (toEnd && seen(last) && map.getZoom() >= 12) return; // already where the next point goes
-  if (P.length === 1 || toEnd) { map.easeTo({ center: [last[0], last[1]], zoom: Math.min(16, Math.max(map.getZoom(), 14)), duration: 600 }); return; }
-  let w = 180, e = -180, s = 90, n = -90;
-  for (const p of P) { if (p[0] < w) w = p[0]; if (p[0] > e) e = p[0]; if (p[1] < s) s = p[1]; if (p[1] > n) n = p[1]; }
-  map.fitBounds([[w, s], [e, n]], { padding: { top: 70, bottom: 150, left: 50, right: 90 }, maxZoom: 15.5, duration: 700 });
+  const last = P[P.length - 1];
+  if (P.length === 1 || toEnd) {
+    const flat = map.getPitch() < 1 && !birdOn && !real.on;
+    if (flat && map.getZoom() >= 12 && map.getBounds().contains([last[0], last[1]])) return; // already where the next point goes
+    tripGo([last[0], last[1]], Math.min(16, Math.max(map.getZoom(), 14)));
+    return;
+  }
+  const v = tripBox(P);
+  tripGo(v.center, v.zoom);
 }
 
 /* ---------- the sheet ---------- */
@@ -252,6 +283,8 @@ function tripMode(mode) {
   if (tripEdit.mode) {
     openSheet('');
     if (real.on) setRealView(false);
+    if (birdOn) setBird(false);
+    if (map.getPitch() > 0) map.jumpTo({ pitch: 0 }); // straight down: a tap lands where it is meant
     const d = trip.days[tripDay], prev = trip.days[tripDay - 1];
     if (mode === 'draw' && !d.pts.length && prev && prev.pts.length) { // a new day sets out from where the last one ended
       d.pts.push(prev.pts[prev.pts.length - 1].slice(0, 3)); d.via = [0]; d.lock = -1;
