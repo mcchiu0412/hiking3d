@@ -10,13 +10,12 @@ const TRIP_MAX_DAYS = 14;
 const TRIP_FLAT = 4000, TRIP_UP = 400, TRIP_DOWN = 800;
 
 const TRIP_ROUTERS = {
-  // BRouter's public server: free, no key, answers browsers directly, knows mountain paths and gives heights.
+  // BRouter's public server: free, no key, answers browsers directly, knows mountain paths best and gives heights.
   brouter: {
-    credit: '沿步道連線：BRouter，步道資料 © OpenStreetMap 貢獻者',
     async route(a, b) { // [lon, lat] x 2 -> [[lon, lat, height]]; throws { nodata: true } where it knows no way
       const url = 'https://brouter.de/brouter?lonlats=' + a[0].toFixed(5) + ',' + a[1].toFixed(5) + '|' + b[0].toFixed(5) + ',' + b[1].toFixed(5) +
         '&profile=hiking-mountain&alternativeidx=0&format=geojson';
-      const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 20000);
+      const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 15000); // a volunteers' server, slow at times
       let text;
       try {
         const r = await fetch(url, { signal: ctl.signal });
@@ -32,8 +31,61 @@ const TRIP_ROUTERS = {
       return out;
     },
   },
+  // Valhalla on the OpenStreetMap servers, the spare: answers within a second, same trail data, heights every 30 m.
+  // It is asked for the shortest way: its own weighing of paths takes long ways round on high mountain trails
+  // (3.1 km instead of 1.85 km from Paiyun Lodge to the top of Yushan), and it still avoids some gated forest roads.
+  valhalla: {
+    async route(a, b) {
+      const q = { locations: [{ lat: +a[1].toFixed(5), lon: +a[0].toFixed(5) }, { lat: +b[1].toFixed(5), lon: +b[0].toFixed(5) }], costing: 'pedestrian', costing_options: { pedestrian: { max_hiking_difficulty: 6, shortest: true } }, elevation_interval: 30 };
+      const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 8000);
+      let j;
+      try {
+        const r = await fetch('https://valhalla1.openstreetmap.de/route?json=' + encodeURIComponent(JSON.stringify(q)), { signal: ctl.signal });
+        if (!r.ok) throw Object.assign(new Error('HTTP ' + r.status), { nodata: r.status === 400 });
+        j = await r.json();
+      } finally { clearTimeout(timer); }
+      const out = [];
+      for (const leg of (j.trip && j.trip.legs) || []) { // the line comes packed: steps of latitude and longitude, 6 decimals
+        const s = leg.shape || '', hs = Array.isArray(leg.elevation) ? leg.elevation : [], step = leg.elevation_interval || 30;
+        let run = 0, prev = null;
+        for (let i = 0, lat = 0, lon = 0; i < s.length;) {
+          for (let k = 0; k < 2; k++) {
+            let r = 0, sh = 0, c;
+            do { c = s.charCodeAt(i++) - 63; r |= (c & 31) << sh; sh += 5; } while (c >= 32 && i < s.length);
+            const dv = r & 1 ? ~(r >> 1) : r >> 1;
+            if (k === 0) lat += dv; else lon += dv;
+          }
+          const p = [lon / 1e6, lat / 1e6];
+          if (prev) run += dist(prev, p);
+          prev = p;
+          let e = null;
+          if (hs.length) { const x = Math.min(hs.length - 1, run / step), k = Math.floor(x), f = x - k; e = hs[k] + ((k + 1 < hs.length ? hs[k + 1] : hs[k]) - hs[k]) * f; } // heights come at even steps along the line
+          else e = groundEle(p[0], p[1]);
+          out.push([p[0], p[1], e == null ? null : +e.toFixed(1)]);
+        }
+      }
+      if (out.length < 2) throw Object.assign(new Error('no line'), { nodata: true });
+      return out;
+    },
+  },
 };
-const tripRouter = TRIP_ROUTERS.brouter;
+const TRIP_WAIT = 4000; // ms BRouter is waited for before the spare's answer is taken
+const tripRouter = { // both are asked at once: BRouter's line when it comes in time, else the spare's, so that a slow day does not mean long waits
+  credit: '沿步道連線：BRouter、Valhalla，步道資料 © OpenStreetMap 貢獻者',
+  async route(a, b) {
+    const br = TRIP_ROUTERS.brouter.route(a, b).then((line) => ({ line }), (err) => ({ err }));
+    const va = TRIP_ROUTERS.valhalla.route(a, b).then((line) => ({ line }), (err) => ({ err }));
+    const first = await Promise.race([br, new Promise((r) => setTimeout(() => r(null), TRIP_WAIT))]);
+    if (first && first.line) return first.line;
+    if (first && first.err.nodata) throw first.err; // it knows no way there
+    const v = await va;
+    if (v.line) return v.line;
+    if (first) throw v.err; // both failed
+    const late = await br; // the spare failed: BRouter after all, however long it takes
+    if (late.line) return late.line;
+    throw v.err.nodata ? v.err : late.err;
+  },
+};
 
 let trips = store.get('trips', []); // [{ id, name, date: 'YYYY-MM-DD' or '', pace, days: [{ start: 'HH:MM', pts: [[lon, lat, height, 1 when reached by a straight line]] }] }]
 let trip = trips.find((t) => t.id === store.get('tripId', '')) || null;
@@ -281,9 +333,8 @@ function tripBar() {
   for (let i = 1; i < d.pts.length; i++) km += dist(d.pts[i - 1], d.pts[i]);
   const sel = draw && tripEdit.sel >= 0 && tripEdit.sel < d.via.length && d.via[tripEdit.sel] > d.lock;
   if (!sel) tripEdit.sel = -1;
-  $('trip-bar-info').textContent = tripEdit.busy ? '沿步道連線中…' : sel ? `已選第 ${d.lock >= 0 ? tripEdit.sel : tripEdit.sel + 1} 點：可拖動改位置` : draw ? `第 ${tripDay + 1} 天　${(km / 1000).toFixed(1)} km` : '點路線上的過夜點';
+  $('trip-bar-info').textContent = tripEdit.busy ? '沿步道連線中…' : sel ? `已選第 ${d.lock >= 0 ? tripEdit.sel : tripEdit.sel + 1} 點：點地圖在它後面插入新點，拖動可移位` : draw ? `第 ${tripDay + 1} 天　${(km / 1000).toFixed(1)} km` : '點路線上的過夜點';
   $('trip-pt-del').hidden = !sel; $('trip-pt-no').hidden = !sel; $('trip-pt-del').disabled = tripEdit.busy;
-  $('trip-here').hidden = sel;
   $('trip-line').hidden = !draw || sel; $('trip-line').textContent = tripEdit.straight ? '改沿路' : '改直線'; // the label says what the next press does
   $('trip-undo').hidden = !draw || sel; $('trip-undo').disabled = tripEdit.busy || !d.via.length || d.via[d.via.length - 1] <= d.lock;
   $('trip-here').disabled = tripEdit.busy;
@@ -303,7 +354,7 @@ function tripMode(mode) {
     }
     tripShowDay(mode === 'draw');
     const dots = d.via.some((i) => i > d.lock);
-    toast(mode === 'draw' ? (dots ? '點地圖加下一個點。有編號的圓點：拖動改位置，點一下可選取後刪除。' : d.pts.length ? '點地圖加下一個點，會從這天路線的終點接過去。' : '點地圖上的出發點，再點下一個地點。') : '點路線上要過夜的地方，後面的路線會變成下一天。', 6000);
+    toast(mode === 'draw' ? (dots ? '點地圖加下一個點。先點一下有編號的圓點，可在它後面插入新點、拖動或刪除。' : d.pts.length ? '點地圖加下一個點，會從這天路線的終點接過去。' : '點地圖上的出發點，再點下一個地點。') : '點路線上要過夜的地方，後面的路線會變成下一天。', 6000);
   }
   tripBar(); tripDraw();
   if (!tripEdit.mode && !birdOn && map.getPadding().top) { const box = map.getContainer(), c = map.unproject([box.clientWidth / 2, box.clientHeight / 2]); map.jumpTo({ center: c, padding: tripPad(false) }); } // drawing is over: the middle of the screen is the centre again
@@ -367,6 +418,24 @@ async function tripRebuild(j, p) {
   if (why) toast(why, 5000);
   tripSave(); tripBar(); tripDraw();
 }
+// A new tapped point right after tapped point j: the line from j to the new point and on to the next one.
+async function tripInsert(j, p) {
+  const d = trip.days[tripDay], v = d.via, P = d.pts, own = trip, day = tripDay;
+  if (tripEdit.busy) return;
+  if (j < 0 || j >= v.length - 1) { tripEdit.sel = -1; return tripAddPoint(p); } // after the last one: simply the next point
+  const lo = v[j], hi = v[j + 1], to = [+p[0].toFixed(6), +p[1].toFixed(6)];
+  if (dist(P[lo], to) < 5 || dist(P[hi], to) < 5) return;
+  tripEdit.busy = true; tripBar();
+  const r1 = await tripSeg(P[lo], to, tripEdit.straight), r2 = await tripSeg(r1.pts[r1.pts.length - 1], P[hi], false);
+  tripEdit.busy = false;
+  if (trip !== own || tripDay !== day || d.pts !== P || d.via !== v || tripEdit.mode !== 'draw') { tripBar(); tripDraw(); return; }
+  const mid = r1.pts.concat(r2.pts), delta = mid.length - (hi - lo);
+  P.splice(lo + 1, hi - lo, ...mid);
+  d.via = v.slice(0, j + 1).concat([lo + r1.pts.length], v.slice(j + 1).map((x) => x + delta));
+  tripEdit.sel = j + 1; // the new point stays picked: it can be dragged, taken out, or followed by another
+  if (r1.why || r2.why) toast(r1.why || r2.why, 5000);
+  tripSave(); tripBar(); tripDraw();
+}
 function tripUndo() { // the last tapped point goes
   const d = trip.days[tripDay];
   if (tripEdit.busy || !d.via.length) return;
@@ -397,8 +466,9 @@ function tripTap(p) { // one tap, whichever way it arrived
   const now = Date.now();
   if (now - tripEdit.tapAt < 450) return;
   tripEdit.tapAt = now;
-  if (tripEdit.sel >= 0) { tripEdit.sel = -1; tripBar(); tripDraw(); return; } // a tap beside a picked point only lets go of it
-  if (tripEdit.mode === 'draw') tripAddPoint(p); else tripCut(p);
+  if (tripEdit.mode === 'cut') tripCut(p);
+  else if (tripEdit.sel >= 0) tripInsert(tripEdit.sel, p); // with a point picked, the new one goes in right after it
+  else tripAddPoint(p);
 }
 map.on('click', (e) => tripTap([e.lngLat.lng, e.lngLat.lat]));
 { // a short touch that does not move counts as a tap, in case the map does not report it
