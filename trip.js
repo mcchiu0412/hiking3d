@@ -154,14 +154,18 @@ function tripDraw() {
 // Planning looks straight down, north up. The place can be far away and much higher than what the map shows now:
 // its terrain is not loaded yet and the camera would keep the old ground height and end up inside the mountain (a
 // blank screen). So the map first goes there from high up, and comes down once the height of the ground is known.
-function tripGo(center, zoom) {
+// While a line is drawn the place the map is centred on, and with it the cross, is shown where bird's-eye view shows
+// it: two thirds of the way down the screen. So the cross stays put whichever view is used.
+function tripPad(low) { return { top: low ? Math.round(map.getContainer().clientHeight * (2 * BIRD_Y - 1)) : 0, bottom: 0, left: 0, right: 0 }; }
+function tripGo(center, zoom, whole) { // whole: a view of a whole line, centred in the middle of the screen
   if (real.on) setRealView(false);
-  setFollow(0); setBird(false); // bird's-eye shifts the middle of the screen: the cross would be off
+  setFollow(0); setBird(false);
+  const padding = tripPad(tripEdit.mode === 'draw' && !whole);
   const seq = ++fitSeq, t0 = Date.now();
   const put = () => {
     const g = is3d ? groundEle(center[0], center[1]) : 0;
     map.setCenterClampedToGround(false);
-    map.jumpTo({ center, zoom: g == null ? Math.min(zoom, 12) : zoom, pitch: 0, bearing: 0, elevation: g || 0 });
+    map.jumpTo({ center, zoom: g == null ? Math.min(zoom, 12) : zoom, pitch: 0, bearing: 0, elevation: g || 0, padding });
     map.setCenterClampedToGround(true);
     return g != null;
   };
@@ -186,7 +190,7 @@ function tripFit() {
   const P = [].concat(...trip.days.map((d) => d.pts));
   if (!P.length) return;
   const v = tripBox(P);
-  tripGo(v.center, v.zoom);
+  tripGo(v.center, v.zoom, true);
 }
 // The map goes to the chosen day's line: to go on drawing, to where the drawing stopped; to cut it, the whole line.
 function tripShowDay(toEnd) {
@@ -200,7 +204,7 @@ function tripShowDay(toEnd) {
     return;
   }
   const v = tripBox(P);
-  tripGo(v.center, v.zoom);
+  tripGo(v.center, v.zoom, true);
 }
 
 /* ---------- the sheet ---------- */
@@ -292,6 +296,7 @@ function tripMode(mode) {
     if (real.on) setRealView(false);
     if (birdOn) setBird(false);
     if (map.getPitch() > 0) map.jumpTo({ pitch: 0 }); // straight down: a tap lands where it is meant
+    if (mode === 'draw' && !map.getPadding().top) { const pd = tripPad(true), bx = map.getContainer(), c = map.unproject([bx.clientWidth / 2, pd.top + (bx.clientHeight - pd.top) / 2]); map.jumpTo({ center: c, padding: pd }); } // the cross goes down to its place; the map stays as it is
     const d = trip.days[tripDay], prev = trip.days[tripDay - 1];
     if (mode === 'draw' && !d.pts.length && prev && prev.pts.length) { // a new day sets out from where the last one ended
       d.pts.push(prev.pts[prev.pts.length - 1].slice(0, 3)); d.via = [0]; d.lock = -1;
@@ -301,6 +306,7 @@ function tripMode(mode) {
     toast(mode === 'draw' ? (dots ? '點地圖加下一個點。有編號的圓點：拖動改位置，點一下可選取後刪除。' : d.pts.length ? '點地圖加下一個點，會從這天路線的終點接過去。' : '點地圖上的出發點，再點下一個地點。') : '點路線上要過夜的地方，後面的路線會變成下一天。', 6000);
   }
   tripBar(); tripDraw();
+  if (!tripEdit.mode && !birdOn && map.getPadding().top) { const box = map.getContainer(), c = map.unproject([box.clientWidth / 2, box.clientHeight / 2]); map.jumpTo({ center: c, padding: tripPad(false) }); } // drawing is over: the middle of the screen is the centre again
   if (!tripEdit.mode && trip) { tripSave(); }
 }
 // The line from one place to the next: along the trails, or straight where asked or where no trail is known.
