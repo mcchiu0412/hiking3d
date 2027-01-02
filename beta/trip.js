@@ -69,24 +69,21 @@ const TRIP_ROUTERS = {
     },
   },
 };
-const TRIP_WAIT = 4000; // ms BRouter is waited for before the spare's answer is taken
-const tripRouter = { // both are asked at once: BRouter's line when it comes in time, else the spare's, so that a slow day does not mean long waits
-  credit: '沿步道連線：BRouter、Valhalla，步道資料 © OpenStreetMap 貢獻者',
+// BRouter first, however slow: it is the one that knows the gated forest roads walkers use (Valhalla's road net
+// leaves out 楠溪林道, the classic way in to Yushan, and no setting brings it back). The spare is asked only when
+// BRouter cannot be reached or gives no answer in time; its line is marked so the user is told it may go round.
+const tripRouter = {
+  credit: '沿步道連線：BRouter（備援 Valhalla），步道資料 © OpenStreetMap 貢獻者',
   async route(a, b) {
-    const br = TRIP_ROUTERS.brouter.route(a, b).then((line) => ({ line }), (err) => ({ err }));
-    const va = TRIP_ROUTERS.valhalla.route(a, b).then((line) => ({ line }), (err) => ({ err }));
-    const first = await Promise.race([br, new Promise((r) => setTimeout(() => r(null), TRIP_WAIT))]);
-    if (first && first.line) return first.line;
-    if (first && first.err.nodata) throw first.err; // it knows no way there
-    const v = await va;
-    if (v.line) return v.line;
-    if (first) throw v.err; // both failed
-    const late = await br; // the spare failed: BRouter after all, however long it takes
-    if (late.line) return late.line;
-    throw v.err.nodata ? v.err : late.err;
+    try { return await TRIP_ROUTERS.brouter.route(a, b); }
+    catch (e) {
+      if (e && e.nodata) throw e; // it knows no way there
+      const line = await TRIP_ROUTERS.valhalla.route(a, b);
+      line.spare = true;
+      return line;
+    }
   },
 };
-
 let trips = store.get('trips', []); // [{ id, name, date: 'YYYY-MM-DD' or '', pace, days: [{ start: 'HH:MM', pts: [[lon, lat, height, 1 when reached by a straight line]] }] }]
 let trip = trips.find((t) => t.id === store.get('tripId', '')) || null;
 let tripDay = 0;
@@ -333,7 +330,7 @@ function tripBar() {
   for (let i = 1; i < d.pts.length; i++) km += dist(d.pts[i - 1], d.pts[i]);
   const sel = draw && tripEdit.sel >= 0 && tripEdit.sel < d.via.length && d.via[tripEdit.sel] > d.lock;
   if (!sel) tripEdit.sel = -1;
-  $('trip-bar-info').textContent = tripEdit.busy ? '沿步道連線中…' : sel ? `已選第 ${d.lock >= 0 ? tripEdit.sel : tripEdit.sel + 1} 點：點地圖在它後面插入新點，拖動可移位` : draw ? `第 ${tripDay + 1} 天　${(km / 1000).toFixed(1)} km` : '點路線上的過夜點';
+  $('trip-bar-info').textContent = tripEdit.busy ? '沿步道連線中…（最多約 15 秒）' : sel ? `已選第 ${d.lock >= 0 ? tripEdit.sel : tripEdit.sel + 1} 點：點地圖在它後面插入新點，拖動可移位` : draw ? `第 ${tripDay + 1} 天　${(km / 1000).toFixed(1)} km` : '點路線上的過夜點';
   $('trip-pt-del').hidden = !sel; $('trip-pt-no').hidden = !sel; $('trip-pt-del').disabled = tripEdit.busy;
   $('trip-line').hidden = !draw || sel; $('trip-line').textContent = tripEdit.straight ? '改沿路' : '改直線'; // the label says what the next press does
   $('trip-undo').hidden = !draw || sel; $('trip-undo').disabled = tripEdit.busy || !d.via.length || d.via[d.via.length - 1] <= d.lock;
@@ -368,8 +365,9 @@ async function tripSeg(from, to, straight) { // -> { pts: the points after `from
     if (dist(line[0], from) > TRIP_SNAP || dist(line[line.length - 1], to) > TRIP_SNAP) { line = null; why = '這附近沒有步道資料，這一段以直線相連。'; }
   } catch (e) { why = e && e.nodata ? '這附近沒有步道資料，這一段以直線相連。' : '連不上路徑服務，這一段以直線相連。'; }
   if (line) {
+    const spare = line.spare;
     if (line.length > 1 && dist(line[0], from) < 2) line.shift();
-    return { pts: line, why: '' };
+    return { pts: line, why: spare ? '主要路徑服務沒有回應，這一段由備援連線，遇到管制林道可能繞路。不對的話請復原後再點一次。' : '' };
   }
   const e = groundEle(to[0], to[1]);
   return { pts: [[to[0], to[1], e == null ? null : Math.round(e), 1]], why };
