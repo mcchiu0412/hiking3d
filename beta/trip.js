@@ -224,7 +224,7 @@ function tripChanged() { tripSave(); tripDraw(); if (!$('sheet-route').hidden) t
 function tripBar() {
   const on = !!tripEdit.mode;
   $('trip-bar').hidden = !on; $('trip-cross').hidden = !on;
-  document.body.classList.toggle('tripedit', on);
+  document.body.classList.toggle('tripedit', on); renderPick();
   if (!on) return;
   const d = trip.days[tripDay], draw = tripEdit.mode === 'draw';
   let km = 0;
