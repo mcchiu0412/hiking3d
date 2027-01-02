@@ -613,7 +613,7 @@ function tripPickList() {
   }
 }
 $('trip-add-gpx').addEventListener('click', () => { $('trip-pick').hidden = !$('trip-pick').hidden; tripPickList(); if (!$('trip-pick').hidden) $('trip-pick').scrollIntoView({ block: 'nearest' }); });
-$('trip-gpx').addEventListener('change', async (ev) => {
+for (const id of ['trip-gpx', 'trip-gpx-all']) $(id).addEventListener('change', async (ev) => {
   const f = ev.target.files[0];
   ev.target.value = '';
   if (!f || !trip) return;
