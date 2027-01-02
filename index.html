@@ -22,7 +22,7 @@
 <link rel="apple-touch-icon" href="icons/yushan-180.png">
 <link rel="icon" href="icons/yushan-192.png">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=0.20.7">
+<link rel="stylesheet" href="style.css?v=0.21.0b1">
 </head>
 <body>
 <header id="stats">
@@ -179,6 +179,31 @@
     </div>
   </section>
 
+  <section class="sheet" id="sheet-weather" hidden>
+    <h2>天氣<button class="x" type="button" data-close>關閉</button></h2>
+    <div class="seg" id="wx-seg"><button type="button" data-pane="here">這個地點</button><button type="button" data-pane="trip">行程沿途</button></div>
+    <div id="wx-here">
+      <p id="wx-place"></p>
+      <div id="wx-here-list"></div>
+    </div>
+    <div id="wx-trip" hidden>
+      <div id="wx-trip-set">
+        <label class="field">起登時間 <input id="wx-start" type="datetime-local"></label>
+        <label class="field">腳程
+          <select id="wx-pace">
+            <option value="0.75">快</option>
+            <option value="1">一般</option>
+            <option value="1.35">慢</option>
+          </select>
+        </label>
+      </div>
+      <p id="wx-trip-sum"></p>
+      <div id="wx-trip-list"></div>
+    </div>
+    <div class="btns"><button class="btn" id="wx-refresh" type="button">重新取得預報</button><span id="wx-note"></span></div>
+    <p class="hint" id="wx-credit"></p>
+  </section>
+
   <section class="sheet" id="sheet-offline" hidden>
     <h2>離線地圖<button class="x" type="button" data-close>關閉</button></h2>
     <p class="hint">出發前先下載，山上沒訊號也能看地圖與 3D 地形。看過的地方會自動保留。</p>
@@ -299,12 +324,14 @@
   <button type="button" data-sheet="route">路線</button>
   <button type="button" data-sheet="rec" id="tab-rec">記錄</button>
   <button type="button" data-sheet="team" id="tab-team">隊伍</button>
+  <button type="button" data-sheet="weather" id="tab-weather">天氣</button>
   <button type="button" data-sheet="offline">離線</button>
   <button type="button" data-sheet="layers">設定</button>
 </nav>
 
 <script src="vendor/maplibre-gl.js"></script>
-<script src="app.js?v=0.20.7"></script>
-<script src="team.js?v=0.20.7"></script>
+<script src="app.js?v=0.21.0b1"></script>
+<script src="team.js?v=0.21.0b1"></script>
+<script src="weather.js?v=0.21.0b1"></script>
 </body>
 </html>
