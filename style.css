@@ -141,7 +141,7 @@ body.real .maplibregl-ctrl-scale { display: none; } /* a scale bar means nothing
 #hover-box {
   /* no frame and no background: only the lever and the height it stands at, so the view stays open */
   position: absolute; z-index: 4; left: calc(env(safe-area-inset-left) + 4px); top: calc(16px + 30px * var(--fs)); /* under the version tag */
-  width: 52px; display: flex; flex-direction: column; align-items: center; gap: 0;
+  width: 52px; display: flex; flex-direction: column; align-items: flex-start; gap: 0;
   color: #0f3d2e; text-align: center; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
 }
 #hover-box[hidden] { display: none; }
@@ -152,16 +152,17 @@ body.real .maplibregl-ctrl-scale { display: none; } /* a scale bar means nothing
 }
 #real-zoom[hidden] { display: none; }
 #hover-box small, #hover-box button { display: none; }
-#hover-box b { font-size: calc(13px * var(--fs)); white-space: nowrap; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff, 0 0 2px #fff; }
+#hover-box b { min-width: 52px; text-align: center; font-size: calc(13px * var(--fs)); white-space: nowrap; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff, 0 0 2px #fff; }
 #hover-box .unused {
   width: 56px; height: 44px; border: 0; border-radius: 12px; background: #e3efe9; color: #1f6f54; font-size: calc(18px * var(--fs)); touch-action: none;
 }
 #hover-box button:active { background: #1f6f54; color: #fff; }
-#hover-track { position: relative; width: 52px; height: min(210px, 25vh); touch-action: none; cursor: ns-resize; }
-#hover-track .rail { position: absolute; left: 50%; top: 16px; bottom: 16px; width: 8px; margin-left: -4px; border-radius: 4px; background: rgba(255,255,255,.85); box-shadow: 0 0 0 1px rgba(0,0,0,.35); overflow: hidden; }
+/* the lever looks 52 px wide; a finger may land anywhere within 96 px of the screen edge */
+#hover-track { position: relative; width: 96px; margin-left: -4px; height: min(210px, 25vh); touch-action: none; cursor: ns-resize; }
+#hover-track .rail { position: absolute; left: 30px; top: 16px; bottom: 16px; width: 8px; margin-left: -4px; border-radius: 4px; background: rgba(255,255,255,.85); box-shadow: 0 0 0 1px rgba(0,0,0,.35); overflow: hidden; }
 #hover-fill { position: absolute; left: 0; right: 0; bottom: 0; background: #1f6f54; }
 #hover-track > #hover-thumb {
-  position: absolute; left: 50%; width: 28px; height: 28px; margin: 0 0 -14px -14px; border-radius: 50%;
+  position: absolute; left: 30px; width: 28px; height: 28px; margin: 0 0 -14px -14px; border-radius: 50%;
   background: #1f6f54; border: 3px solid #fff; box-shadow: 0 1px 5px rgba(0,0,0,.5); pointer-events: none;
 }
 /* team: position sharing */
