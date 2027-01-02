@@ -414,3 +414,5 @@ body.tripedit #toast { top: 44px; bottom: auto; left: 10px; transform: none; max
 .tplan i:nth-child(4n+1) { font-weight: 700; font-variant-numeric: tabular-nums; }
 .tplan i:nth-child(4n+2) { white-space: normal; overflow-wrap: anywhere; }
 .tplan i:nth-child(4n+3), .tplan i:nth-child(4n) { text-align: right; color: #45564d; font-size: calc(12.5px * var(--fs)); align-self: center; }
+.tripname { background: rgba(255,255,255,.94); border: 2px solid #111; border-radius: 8px; padding: 1px 6px; font-weight: 700; font-size: calc(13px * var(--fs)); white-space: nowrap; pointer-events: none; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
+.tplan i.nm { text-decoration: underline dotted #7d8f86; text-underline-offset: 3px; cursor: pointer; }

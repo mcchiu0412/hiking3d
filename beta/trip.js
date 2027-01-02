@@ -164,16 +164,29 @@ function tripPlaceName(p) { // a summit, hut or camp known to the app within 200
   }
   return best;
 }
+// A point's own name is kept on the point: [lon, lat, height, 1 when reached by a straight line, name].
+function tripNameOf(p) { return (p && typeof p[4] === 'string' && p[4]) || ''; }
+function tripCarryName(from, to) { const nm = tripNameOf(from); if (nm && to) { if (to.length < 4) to[3] = 0; to[4] = nm; } } // a point worked out again keeps the name of the one it replaces
+function tripAskName(d, i) {
+  const p = d.pts[i];
+  if (!p) return;
+  const v = prompt('這個點的名稱（留空白就不取名）', tripNameOf(p) || tripPlaceName(p));
+  if (v == null) return;
+  const name = v.trim().slice(0, 20);
+  if (p.length < 4) p[3] = 0;
+  if (name) p[4] = name; else p.length = 4;
+  tripChanged(); tripBar();
+}
 function tripStops(d, w) { // [{ h: hours from the start, km, ele, label }] for the start, every tapped point and the end
   const P = d.pts, n = P.length, cum = new Float64Array(n);
   for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + dist(P[i - 1], P[i]);
   const idx = Array.from(new Set([0].concat(d.via, [n - 1]))).filter((i) => i >= 0 && i < n).sort((a, b) => a - b);
   const step = w.pos.length > 1 ? w.pos[1][2] - w.pos[0][2] : 1;
   return idx.map((i) => {
-    const k = Math.min(w.pos.length - 1, Math.round(cum[i] / step)), j = d.via.indexOf(i), name = tripPlaceName(P[i]);
+    const k = Math.min(w.pos.length - 1, Math.round(cum[i] / step)), j = d.via.indexOf(i), name = tripNameOf(P[i]) || tripPlaceName(P[i]);
     const tag = i === 0 ? '起點' : i === n - 1 ? '終點' : '';
     const num = j >= 0 && i > d.lock ? `第 ${d.lock >= 0 ? j : j + 1} 點` : '經過點';
-    return { h: w.time[k], km: cum[i] / 1000, ele: Math.round(w.ele[k]), label: tag ? tag + (name ? '・' + name : '') : name || num };
+    return { i, h: w.time[k], km: cum[i] / 1000, ele: Math.round(w.ele[k]), label: tag ? tag + (name ? '・' + name : '') : name || num };
   });
 }
 
@@ -184,15 +197,25 @@ function tripDraw() {
   if (!src) return;
   const fs = [];
   if (trip) trip.days.forEach((d, k) => {
-    const c = TRIP_COL[k % TRIP_COL.length];
+    // Lines of different days often share a trail (up one day, down the next). Each day's line is drawn a few pixels to
+    // the right of its own direction, by a different amount a day: side by side whichever way the two run, and a day
+    // that goes out and back on one trail shows both ways.
+    const c = TRIP_COL[k % TRIP_COL.length], o = 2 + (k % 3) * 3;
     let run = [], st = -1;
-    const flush = () => { if (run.length > 1) fs.push({ type: 'Feature', properties: { c, s: st }, geometry: { type: 'LineString', coordinates: run.map((p) => [p[0], p[1]]) } }); };
+    const flush = () => { if (run.length > 1) fs.push({ type: 'Feature', properties: { c, s: st, o }, geometry: { type: 'LineString', coordinates: run.map((p) => [p[0], p[1]]) } }); };
     for (let i = 1; i < d.pts.length; i++) { // stretches along a trail and straight stretches are drawn apart
       const s = d.pts[i][3] === 1 ? 1 : 0;
       if (s !== st) { flush(); run = [d.pts[i - 1]]; st = s; }
       run.push(d.pts[i]);
     }
     flush();
+    d.pts.forEach((p) => {
+      const nm = tripNameOf(p);
+      if (!nm) return;
+      const el = document.createElement('div');
+      el.className = 'tripname'; el.textContent = nm; el.style.borderColor = c;
+      tripMarks.push(new maplibregl.Marker({ element: el, anchor: 'top', offset: [0, 12], opacityWhenCovered: '1' }).setLngLat([p[0], p[1]]).addTo(map));
+    });
     if (d.pts.length) {
       const el = document.createElement('div');
       el.className = 'tripday' + (k === tripDay ? ' on' : ''); el.textContent = String(k + 1); el.style.background = c;
@@ -336,6 +359,8 @@ function tripRender() {
       tb.className = 'tplan';
       for (const st of tripStops(d, w)) {
         const c = [tripClock(d.start, st.h), st.label, st.km.toFixed(1) + ' km', st.ele + ' m'].map((x) => { const e = document.createElement('i'); e.textContent = x; return e; });
+        c[1].className = 'nm'; // a tap on the place gives it a name
+        c[1].addEventListener('click', (e) => { e.stopPropagation(); tripAskName(d, st.i); });
         tb.append(...c);
       }
       row.append(tb);
@@ -368,7 +393,7 @@ function tripBar() {
   const sel = draw && tripEdit.sel >= 0 && tripEdit.sel < d.via.length && d.via[tripEdit.sel] > d.lock;
   if (!sel) tripEdit.sel = -1;
   $('trip-bar-info').textContent = tripEdit.busy ? '沿步道連線中…（最多約 15 秒）' : sel ? `已選第 ${d.lock >= 0 ? tripEdit.sel : tripEdit.sel + 1} 點：點地圖在它後面插入新點，拖動可移位` : draw ? `第 ${tripDay + 1} 天　${(km / 1000).toFixed(1)} km` : '點路線上的過夜點';
-  $('trip-pt-del').hidden = !sel; $('trip-pt-no').hidden = !sel; $('trip-pt-del').disabled = tripEdit.busy;
+  $('trip-pt-del').hidden = !sel; $('trip-pt-no').hidden = !sel; $('trip-pt-name').hidden = !sel; $('trip-pt-del').disabled = tripEdit.busy;
   $('trip-line').hidden = !draw || sel; $('trip-line').textContent = tripEdit.straight ? '改沿路' : '改直線'; // the label says what the next press does
   $('trip-undo').hidden = !draw || sel; $('trip-undo').disabled = tripEdit.busy || !d.via.length || d.via[d.via.length - 1] <= d.lock;
   $('trip-here').disabled = tripEdit.busy;
@@ -384,11 +409,11 @@ function tripMode(mode) {
     if (mode === 'draw' && !map.getPadding().top) { const pd = tripPad(true), bx = map.getContainer(), c = map.unproject([bx.clientWidth / 2, pd.top + (bx.clientHeight - pd.top) / 2]); map.jumpTo({ center: c, padding: pd }); } // the cross goes down to its place; the map stays as it is
     const d = trip.days[tripDay], prev = trip.days[tripDay - 1];
     if (mode === 'draw' && !d.pts.length && prev && prev.pts.length) { // a new day sets out from where the last one ended
-      d.pts.push(prev.pts[prev.pts.length - 1].slice(0, 3)); d.via = [0]; d.lock = -1;
+      { const q = prev.pts[prev.pts.length - 1].slice(); if (q[3] === 1) q[3] = 0; d.pts.push(q); } d.via = [0]; d.lock = -1;
     }
     tripShowDay(mode === 'draw');
     const dots = d.via.some((i) => i > d.lock);
-    toast(mode === 'draw' ? (dots ? '點地圖加下一個點。先點一下有編號的圓點，可在它後面插入新點、拖動或刪除。' : d.pts.length ? '點地圖加下一個點，會從這天路線的終點接過去。' : '點地圖上的出發點，再點下一個地點。') : '點路線上要過夜的地方，後面的路線會變成下一天。', 6000);
+    toast(mode === 'draw' ? (dots ? '點地圖加下一個點。先點一下有編號的圓點，可在它後面插入新點、取名、拖動或刪除。' : d.pts.length ? '點地圖加下一個點，會從這天路線的終點接過去。' : '點地圖上的出發點，再點下一個地點。') : '點路線上要過夜的地方，後面的路線會變成下一天。', 6000);
   }
   tripBar(); tripDraw();
   if (!tripEdit.mode && !birdOn && map.getPadding().top) { const box = map.getContainer(), c = map.unproject([box.clientWidth / 2, box.clientHeight / 2]); map.jumpTo({ center: c, padding: tripPad(false) }); } // drawing is over: the middle of the screen is the centre again
@@ -435,6 +460,7 @@ async function tripRebuild(j, p) {
   const a = lo >= 0 ? P[lo] : null, b = j < last ? P[hi] : null;
   const straight = (i0, i1) => i1 - i0 === 1 && P[i1][3] === 1; // a stretch that was straight stays straight
   let mid = [], at = -1, why = '';
+  const keepName = p ? tripNameOf(P[v[j]]) : '';
   tripEdit.busy = true; tripBar();
   if (p) {
     const to = [+p[0].toFixed(6), +p[1].toFixed(6)];
@@ -445,11 +471,13 @@ async function tripRebuild(j, p) {
   } else if (a && b) { const r = await tripSeg(a, b, false); mid = r.pts; why = r.why; }
   tripEdit.busy = false;
   if (trip !== own || tripDay !== day || d.pts !== P || d.via !== v) { tripBar(); tripDraw(); return; }
+  if (keepName && at >= 0) { const q = mid[at]; if (q.length < 4) q[3] = 0; q[4] = keepName; }
+  if (b && mid.length) tripCarryName(b, mid[mid.length - 1]); // the next tapped point is replaced by the end of the new line
   const start = lo + 1, end = b ? (mid.length ? hi : hi - 1) : P.length - 1; // with nothing new in front of it, the next tapped point stays as it is
   const delta = mid.length - (end - start + 1);
   P.splice(start, end - start + 1, ...mid);
   d.via = v.slice(0, j).concat(p ? [start + at] : [], v.slice(j + 1).map((x) => x + delta));
-  if (P.length && P[0].length > 3) P[0] = P[0].slice(0, 3);
+  if (P.length && P[0][3] === 1) P[0][3] = 0; // the first point is not reached by anything
   if (why) toast(why, 5000);
   tripSave(); tripBar(); tripDraw();
 }
@@ -465,6 +493,7 @@ async function tripInsert(j, p) {
   tripEdit.busy = false;
   if (trip !== own || tripDay !== day || d.pts !== P || d.via !== v || tripEdit.mode !== 'draw') { tripBar(); tripDraw(); return; }
   const mid = r1.pts.concat(r2.pts), delta = mid.length - (hi - lo);
+  tripCarryName(P[hi], mid[mid.length - 1]);
   P.splice(lo + 1, hi - lo, ...mid);
   d.via = v.slice(0, j + 1).concat([lo + r1.pts.length], v.slice(j + 1).map((x) => x + delta));
   tripEdit.sel = j + 1; // the new point stays picked: it can be dragged, taken out, or followed by another
@@ -484,7 +513,7 @@ function tripCut(p) {
   const d = trip.days[best.k];
   if (best.i < 1 || best.i > d.pts.length - 2) { toast('過夜點要在路線中間，不能在頭尾。'); return; }
   if (trip.days.length >= TRIP_MAX_DAYS) { toast(`最多 ${TRIP_MAX_DAYS} 天。`); return; }
-  const i = best.i, rest = d.pts.slice(i).map((q, j) => (j === 0 ? q.slice(0, 3) : q)), v = d.via, lock = d.lock;
+  const i = best.i, rest = d.pts.slice(i).map((q, j) => { if (j) return q; const c = q.slice(); if (c[3] === 1) c[3] = 0; return c; }), v = d.via, lock = d.lock;
   const next = { start: '06:00', pts: rest, via: v.filter((x) => x > i).map((x) => x - i), lock: i < lock ? lock - i : -1 };
   if (i >= lock) next.via.unshift(0);
   d.pts.length = i + 1;
@@ -592,6 +621,7 @@ $('trip-day-del').addEventListener('click', () => {
 });
 $('trip-undo').addEventListener('click', tripUndo);
 $('trip-pt-del').addEventListener('click', () => { if (tripEdit.sel >= 0) tripRebuild(tripEdit.sel, null); });
+$('trip-pt-name').addEventListener('click', () => { const d = trip.days[tripDay]; if (tripEdit.sel >= 0) tripAskName(d, d.via[tripEdit.sel]); });
 $('trip-pt-no').addEventListener('click', () => { tripEdit.sel = -1; tripBar(); tripDraw(); });
 $('trip-line').addEventListener('click', () => { tripEdit.straight = !tripEdit.straight; tripBar(); toast(tripEdit.straight ? '接下來每一段用直線相連。' : '接下來每一段沿道路或步道連線。'); });
 // The cross marks the place the map is centred on. Bird's-eye view shows that place two thirds of the way down the
@@ -613,9 +643,9 @@ $('trip-done').addEventListener('click', () => { tripMode(''); openSheet('route'
   const ready = () => {
     const round = { 'line-join': 'round', 'line-cap': 'round' };
     map.addSource('trip', { type: 'geojson', data: EMPTY });
-    map.addLayer({ id: 'trip-case', type: 'line', source: 'trip', layout: round, paint: { 'line-color': '#fff', 'line-width': 7.5, 'line-opacity': 0.9 } });
-    map.addLayer({ id: 'trip', type: 'line', source: 'trip', filter: ['!=', ['get', 's'], 1], layout: round, paint: { 'line-color': ['get', 'c'], 'line-width': 4.5 } });
-    map.addLayer({ id: 'trip-straight', type: 'line', source: 'trip', filter: ['==', ['get', 's'], 1], paint: { 'line-color': ['get', 'c'], 'line-width': 4.5, 'line-dasharray': [1.2, 1.2] } });
+    map.addLayer({ id: 'trip-case', type: 'line', source: 'trip', layout: round, paint: { 'line-color': '#fff', 'line-width': 7, 'line-opacity': 0.9, 'line-offset': ['get', 'o'] } });
+    map.addLayer({ id: 'trip', type: 'line', source: 'trip', filter: ['!=', ['get', 's'], 1], layout: round, paint: { 'line-color': ['get', 'c'], 'line-width': 4, 'line-offset': ['get', 'o'] } });
+    map.addLayer({ id: 'trip-straight', type: 'line', source: 'trip', filter: ['==', ['get', 's'], 1], paint: { 'line-color': ['get', 'c'], 'line-width': 4, 'line-dasharray': [1.2, 1.2], 'line-offset': ['get', 'o'] } });
     map.getContainer().appendChild($('trip-cross'));
     tripDraw();
   };
