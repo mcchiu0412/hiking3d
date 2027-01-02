@@ -180,7 +180,8 @@ function tripAskName(d, i) {
 function tripStops(d, w) { // [{ h: hours from the start, km, ele, label }] for the start, every tapped point and the end
   const P = d.pts, n = P.length, cum = new Float64Array(n);
   for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + dist(P[i - 1], P[i]);
-  const idx = Array.from(new Set([0].concat(d.via, [n - 1]))).filter((i) => i >= 0 && i < n).sort((a, b) => a - b);
+  const named = []; P.forEach((p, i) => { if (tripNameOf(p)) named.push(i); }); // named places on a line from a file are stops too
+  const idx = Array.from(new Set([0].concat(d.via, named, [n - 1]))).filter((i) => i >= 0 && i < n).sort((a, b) => a - b);
   const step = w.pos.length > 1 ? w.pos[1][2] - w.pos[0][2] : 1;
   return idx.map((i) => {
     const k = Math.min(w.pos.length - 1, Math.round(cum[i] / step)), j = d.via.indexOf(i), name = tripNameOf(P[i]) || tripPlaceName(P[i]);
@@ -564,12 +565,22 @@ function tripThin(pts) {
   }
   return out;
 }
-function tripSetDayLine(pts, name) {
+function tripSetDayLine(pts, name, wpts) {
   const d = trip.days[tripDay];
   if (d.pts.length > 1 && !confirm(`第 ${tripDay + 1} 天已經有路線，要換成「${name}」？`)) return;
   d.pts = tripThin(pts); d.lock = d.pts.length - 1; d.via = [d.lock];
+  // The file's named marks (waypoints) become names of the nearest points of the line, when within 100 m of it:
+  // they then show on the map and in the day's timetable, each with the time it is reached.
+  let named = 0;
+  for (const w of wpts || []) {
+    const nm = String(w[2] || '').trim().slice(0, 20);
+    if (!nm) continue;
+    let bi = -1, bm = 100;
+    d.pts.forEach((p, i) => { if (Math.abs(p[1] - w[1]) < 0.002 && Math.abs(p[0] - w[0]) < 0.002) { const m = dist(p, w); if (m < bm) { bm = m; bi = i; } } });
+    if (bi >= 0 && !tripNameOf(d.pts[bi])) { d.pts[bi][3] = 0; d.pts[bi][4] = nm; named++; }
+  }
   tripChanged(); tripFit();
-  toast(`已放進第 ${tripDay + 1} 天。整趟一條線的話，按「切過夜點」分成多天。`, 6000);
+  toast(`已放進第 ${tripDay + 1} 天` + (named ? `，帶入 ${named} 個地點名稱` : '') + '。整趟一條線的話，按「切過夜點」分成多天。', 6000);
 }
 
 /* ---------- wiring ---------- */
@@ -615,7 +626,7 @@ function tripPickList() {
     b.type = 'button'; b.className = 'tday';
     n.textContent = r.name; s.textContent = `${r.km} km` + (r.up != null ? `　爬升 ${r.up} m` : '');
     b.append(n, s);
-    b.addEventListener('click', () => { $('trip-pick').hidden = true; tripSetDayLine(r.pts, r.name); });
+    b.addEventListener('click', () => { $('trip-pick').hidden = true; tripSetDayLine(r.pts, r.name, r.wpts); });
     box.append(b);
   }
 }
@@ -624,7 +635,7 @@ for (const id of ['trip-gpx', 'trip-gpx-all']) $(id).addEventListener('change', 
   const f = ev.target.files[0];
   ev.target.value = '';
   if (!f || !trip) return;
-  try { const data = parseGpx(await f.text()); $('trip-pick').hidden = true; tripSetDayLine(data.pts, data.name || f.name.replace(/\.gpx$/i, '')); }
+  try { const data = parseGpx(await f.text()); $('trip-pick').hidden = true; tripSetDayLine(data.pts, data.name || f.name.replace(/\.gpx$/i, ''), data.wpts); }
   catch (e) { toast(/\.gpx$/i.test(f.name) ? '無法載入：' + e.message : `「${f.name}」不是 GPX 檔。`, 5000); } // the file window cannot be relied on to hide other kinds of file
 });
 $('trip-nav').addEventListener('click', () => {
