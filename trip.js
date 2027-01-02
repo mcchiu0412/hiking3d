@@ -372,7 +372,7 @@ function tripRender() {
   $('trip-day-title').textContent = `第 ${tripDay + 1} 天的路線`;
   $('trip-draw').textContent = has ? '接著畫線' : '在地圖上畫線';
   $('trip-cut').disabled = !has; $('trip-nav').disabled = !has;
-  $('trip-use').disabled = !route;
+  tripPickList();
   $('trip-day-del').textContent = has ? '清除這天路線' : '刪除這一天';
   $('trip-day-del').disabled = !has && trip.days.length < 2;
   $('trip-add').disabled = trip.days.length >= TRIP_MAX_DAYS;
@@ -597,13 +597,28 @@ $('trip-add').addEventListener('click', () => {
 $('trip-fit').addEventListener('click', () => { tripFit(); openSheet(''); });
 $('trip-draw').addEventListener('click', () => tripMode('draw'));
 $('trip-cut').addEventListener('click', () => tripMode('cut'));
-$('trip-use').addEventListener('click', () => { if (route) tripSetDayLine(route.pts, route.name); });
+// A day's line from a GPX: one already in 我的路線, or a file on the phone.
+function tripPickList() {
+  const box = $('trip-pick-list');
+  box.textContent = '';
+  if ($('trip-pick').hidden) return;
+  if (!library.length) { const p = document.createElement('p'); p.className = 'empty'; p.textContent = '「我的路線」裡還沒有路線。'; box.append(p); return; }
+  for (const r of library) {
+    const b = document.createElement('button'), n = document.createElement('b'), s = document.createElement('span');
+    b.type = 'button'; b.className = 'tday';
+    n.textContent = r.name; s.textContent = `${r.km} km` + (r.up != null ? `　爬升 ${r.up} m` : '');
+    b.append(n, s);
+    b.addEventListener('click', () => { $('trip-pick').hidden = true; tripSetDayLine(r.pts, r.name); });
+    box.append(b);
+  }
+}
+$('trip-add-gpx').addEventListener('click', () => { $('trip-pick').hidden = !$('trip-pick').hidden; tripPickList(); if (!$('trip-pick').hidden) $('trip-pick').scrollIntoView({ block: 'nearest' }); });
 $('trip-gpx').addEventListener('change', async (ev) => {
   const f = ev.target.files[0];
   ev.target.value = '';
   if (!f || !trip) return;
-  try { const data = parseGpx(await f.text()); tripSetDayLine(data.pts, data.name || f.name.replace(/\.gpx$/i, '')); }
-  catch (e) { toast('無法載入：' + e.message, 5000); }
+  try { const data = parseGpx(await f.text()); $('trip-pick').hidden = true; tripSetDayLine(data.pts, data.name || f.name.replace(/\.gpx$/i, '')); }
+  catch (e) { toast(/\.gpx$/i.test(f.name) ? '無法載入：' + e.message : `「${f.name}」不是 GPX 檔。`, 5000); } // the file window cannot be relied on to hide other kinds of file
 });
 $('trip-nav').addEventListener('click', () => {
   const d = trip.days[tripDay];
