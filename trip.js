@@ -158,6 +158,18 @@ function tripFit() {
   map.fitBounds([[w, s], [e, n]], { padding: 60, maxZoom: 15.5, duration: 800 });
 }
 
+// The map goes to the chosen day's line: the whole line, or, to go on drawing, its end when that is out of sight.
+function tripShowDay(toEnd) {
+  const P = trip.days[tripDay].pts;
+  if (!P.length) return;
+  const last = P[P.length - 1], bd = map.getBounds(), seen = (p) => bd.contains([p[0], p[1]]);
+  if (toEnd && seen(last) && map.getZoom() >= 12) return; // already where the next point goes
+  if (P.length === 1 || (toEnd && P.some(seen) && map.getZoom() >= 12)) { map.easeTo({ center: [last[0], last[1]], zoom: Math.max(map.getZoom(), 14), duration: 600 }); return; }
+  let w = 180, e = -180, s = 90, n = -90;
+  for (const p of P) { if (p[0] < w) w = p[0]; if (p[0] > e) e = p[0]; if (p[1] < s) s = p[1]; if (p[1] > n) n = p[1]; }
+  map.fitBounds([[w, s], [e, n]], { padding: { top: 70, bottom: 150, left: 50, right: 90 }, maxZoom: 15.5, duration: 700 });
+}
+
 /* ---------- the sheet ---------- */
 function tripPane(which) {
   const t = which === 'trip';
@@ -243,9 +255,10 @@ function tripMode(mode) {
     const d = trip.days[tripDay], prev = trip.days[tripDay - 1];
     if (mode === 'draw' && !d.pts.length && prev && prev.pts.length) { // a new day sets out from where the last one ended
       d.pts.push(prev.pts[prev.pts.length - 1].slice(0, 3)); d.via = [0]; d.lock = -1;
-      map.easeTo({ center: [d.pts[0][0], d.pts[0][1]], duration: 500 });
     }
-    toast(mode === 'draw' ? (d.pts.length ? '點地圖加下一個點。圓點可以拖去改位置，點一下圓點可刪除。' : '點地圖上的出發點，再點下一個地點。') : '點路線上要過夜的地方，後面的路線會變成下一天。', 6000);
+    tripShowDay(mode === 'draw');
+    const dots = d.via.some((i) => i > d.lock);
+    toast(mode === 'draw' ? (dots ? '點地圖加下一個點。圓點可以拖去改位置，點一下圓點可刪除。' : d.pts.length ? '點地圖加下一個點，會從這天路線的終點接過去。' : '點地圖上的出發點，再點下一個地點。') : '點路線上要過夜的地方，後面的路線會變成下一天。', 6000);
   }
   tripBar(); tripDraw();
   if (!tripEdit.mode && trip) { tripSave(); }
