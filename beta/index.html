@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>山友同行 MontTeam</title>
+<meta name="description" content="登山用 3D 地圖導航：GPS 定位、GPX 路線、軌跡記錄、離線地圖、鳥瞰與實景視角、山名標示、地點搜尋、隊伍位置分享。">
+<meta property="og:type" content="website">
+<meta property="og:title" content="山友同行 MontTeam">
+<meta property="og:description" content="登山用 3D 地圖導航：GPS 定位、GPX 路線、軌跡記錄、離線地圖、鳥瞰與實景視角、山名標示、地點搜尋、隊伍位置分享。">
+<meta property="og:url" content="https://mcchiu0412.github.io/hiking3d/">
+<meta property="og:image" content="https://mcchiu0412.github.io/hiking3d/icons/share-yushan.png">
+<meta property="og:image:width" content="512">
+<meta property="og:image:height" content="512">
+<meta name="twitter:card" content="summary">
+<meta name="theme-color" content="#1f6f54">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="山友同行">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/yushan-180.png">
+<link rel="icon" href="icons/yushan-192.png">
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<link rel="stylesheet" href="style.css?v=0.21.0b1">
+</head>
+<body>
+<header id="stats">
+  <div class="row">
+    <div class="st"><b id="s-alt">–</b><span>海拔 m</span></div>
+    <div class="st"><b id="s-spd">–</b><span>速度 km/h</span></div>
+    <div class="st"><b id="s-acc">–</b><span>精度 m</span></div>
+  </div>
+  <div class="row" id="nav-row" hidden>
+    <div class="st"><b id="s-rem">–</b><span>剩餘 km</span></div>
+    <div class="st"><b id="s-asc">–</b><span>剩餘爬升 m</span></div>
+    <div class="st"><b id="s-off">–</b><span>偏離 m</span></div>
+  </div>
+  <div id="coords">尚未定位，請按右側「定位」</div>
+</header>
+
+<main>
+  <div id="map"></div>
+  <div id="ver"></div>
+  <div id="banner" hidden>已偏離路線</div>
+  <div id="team-banner" hidden></div>
+  <div id="side">
+    <button id="b-loc" type="button">定位</button>
+    <button id="b-pick" type="button">搜尋</button>
+    <button id="b-bird" type="button">鳥瞰</button>
+    <button id="b-real" type="button">實景</button>
+    <button id="b-photo" type="button" hidden>拍照</button>
+    <button id="b-mark" type="button" hidden>標記</button>
+  </div>
+  <button id="real-zoom" type="button" hidden></button>
+  <div id="hover-box" hidden>
+    <small>視點高度</small><b id="hover-val"></b>
+    <button id="hover-up" type="button" aria-label="升高">▲</button>
+    <div id="hover-track"><div class="rail"><div id="hover-fill"></div></div><div id="hover-thumb"></div></div>
+    <button id="hover-down" type="button" aria-label="降低">▼</button>
+  </div>
+  <div id="toast" hidden></div>
+  <div id="replay" hidden>
+    <span id="replay-info">重播</span>
+    <button class="btn" id="replay-pause" type="button">暫停</button>
+    <button class="btn danger" id="replay-stop" type="button">結束</button>
+  </div>
+
+  <section class="sheet" id="sheet-search" hidden>
+    <h2>搜尋地點<button class="x" type="button" data-close>關閉</button></h2>
+    <form class="searchbar" id="search-form" action="#">
+      <input id="search-q" type="search" maxlength="60" placeholder="山名、地名或座標（23.47, 120.957）" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false">
+      <button class="btn primary" id="search-go" type="submit">搜尋</button>
+    </form>
+    <div id="search-list"></div>
+    <p id="search-note"></p>
+    <p class="hint">山名離線也能搜尋；其他地名會送到 OpenStreetMap 查詢。要在地圖上選點：按「鳥瞰」後移動地圖，手指指的地方就是選定的地點。</p>
+  </section>
+
+  <section class="sheet" id="sheet-route" hidden>
+    <h2>路線（GPX）<button class="x" type="button" data-close>關閉</button></h2>
+    <p id="route-info">尚未選擇路線。</p>
+    <canvas id="profile" hidden></canvas>
+    <div class="btns">
+      <button class="btn primary" id="nav-toggle" type="button" disabled>開始導航</button>
+      <button class="btn" id="route-fit" type="button" disabled>顯示全程</button>
+      <button class="btn" id="route-rev" type="button" disabled>反向</button>
+      <button class="btn" id="route-clear" type="button" disabled>取消選取</button>
+      <button class="btn" id="route-photo" type="button" disabled>加入照片</button>
+    </div>
+    <h3>我的路線</h3>
+    <div id="route-list"></div>
+    <div class="btns">
+      <label class="btn primary">加入 GPX 檔<input id="gpx-file" type="file" multiple hidden></label>
+    </div>
+    <p class="hint">導航時顯示剩餘距離與爬升，離開路線超過 50 公尺會提醒。</p>
+  </section>
+
+  <section class="sheet" id="sheet-rec" hidden>
+    <h2>軌跡記錄<button class="x" type="button" data-close>關閉</button></h2>
+    <div class="row big">
+      <div class="st"><b id="r-dist">0.00</b><span>距離 km</span></div>
+      <div class="st"><b id="r-time">0:00</b><span>時間</span></div>
+      <div class="st"><b id="r-asc">0</b><span>爬升 m</span></div>
+    </div>
+    <p class="hint" id="r-gaps"></p>
+    <div class="btns">
+      <button class="btn primary" id="rec-toggle" type="button">開始記錄</button>
+      <button class="btn" id="rec-export" type="button" disabled>匯出 GPX</button>
+      <button class="btn" id="rec-kmz" type="button" hidden>匯出 KMZ</button>
+      <button class="btn" id="rec-save" type="button" disabled>存入我的路線</button>
+      <button class="btn danger" id="rec-clear" type="button" disabled>清除</button>
+    </div>
+  </section>
+
+  <section class="sheet" id="sheet-team" hidden>
+    <h2>隊伍<button class="x" type="button" data-close>關閉</button></h2>
+    <div id="team-off">
+      <div class="seg" id="team-seg"><button type="button" data-pane="lead">我當隊長</button><button type="button" data-pane="mem">我是隊員</button></div>
+      <div id="team-pane-lead">
+      <div class="tbox lead" id="team-led" hidden>
+        <h3>我當隊長的隊伍</h3>
+        <div id="team-led-list"></div>
+      </div>
+      <div class="tbox lead">
+        <h3>建立新隊伍</h3>
+        <label class="field">隊名 <input id="team-tname" type="text" maxlength="16" placeholder="例如：玉山主峰" autocomplete="off"></label>
+        <div class="btns"><button class="btn primary" id="team-create" type="button">建立隊伍</button></div>
+      </div>
+      </div>
+      <div id="team-pane-mem" hidden>
+      <div class="tbox mem" id="team-was" hidden>
+        <h3>我加入過的隊伍</h3>
+        <div id="team-was-list"></div>
+      </div>
+      <div class="tbox mem">
+        <h3>加入新隊伍</h3>
+        <label class="field">隊伍代碼 <input id="team-code" type="text" maxlength="6" placeholder="6 個數字" inputmode="numeric" autocomplete="off"></label>
+        <label class="radio"><input type="checkbox" id="team-watch"> 我是留守人（不上山，只接收隊員軌跡）</label>
+        <div class="btns"><button class="btn primary" id="team-join" type="button">加入隊伍</button><button class="btn" id="team-scan" type="button">掃描 QR 碼</button></div>
+      </div>
+      </div>
+      <p class="hint">隊長按「追蹤隊員位置」後，隊友才會在地圖上看到彼此的位置，隊員會收到通知。需要手機網路。隊長超過三個月沒有開啟 App，隊伍自動解散。</p>
+    </div>
+    <div id="team-on" hidden>
+      <p class="teamhead"><b id="team-title"></b><span id="team-role"></span></p>
+      <p id="team-watchers" hidden></p>
+      <p class="codeline">代碼 <b id="team-code-show"></b><span id="team-net"></span></p>
+      <p id="team-state"></p>
+      <div class="btns"><button class="btn primary" id="team-invite" type="button">邀請隊友</button><button class="btn primary" id="team-track" type="button" hidden>追蹤隊員位置</button></div>
+      <label class="field" id="team-hours-row" hidden>追蹤時間
+        <select id="team-hours">
+          <option value="0">不限</option>
+          <option value="8">8 小時</option>
+          <option value="24">1 天</option>
+          <option value="48">2 天</option>
+          <option value="72">3 天</option>
+        </select>
+      </label>
+      <div id="team-qr" hidden></div>
+      <label class="field" id="team-heir-row" hidden>指派新隊長
+        <select id="team-heir"></select>
+      </label>
+      <div id="team-list"></div>
+      <div id="team-chat" hidden></div>
+      <form id="team-say"><input id="team-msg" type="text" maxlength="100" placeholder="留言給隊友" autocomplete="off" enterkeyhint="send"><button class="btn primary" type="submit">送出</button></form>
+      <label class="field">脫隊提醒距離
+        <select id="team-far">
+          <option value="0">不提醒</option>
+          <option value="50">50 公尺</option>
+          <option value="100">100 公尺</option>
+          <option value="200">200 公尺</option>
+          <option value="500">500 公尺</option>
+          <option value="1000">1 公里</option>
+          <option value="2000">2 公里</option>
+        </select>
+      </label>
+      <div class="btns"><button class="btn primary" id="team-keep" type="button" hidden>存下隊員軌跡</button><button class="btn" id="team-away" type="button">暫離</button><button class="btn danger" id="team-leave" type="button">離開隊伍</button></div>
+    </div>
+  </section>
+
+  <section class="sheet" id="sheet-weather" hidden>
+    <h2>天氣<button class="x" type="button" data-close>關閉</button></h2>
+    <div class="seg" id="wx-seg"><button type="button" data-pane="here">這個地點</button><button type="button" data-pane="trip">行程沿途</button></div>
+    <div id="wx-here">
+      <p id="wx-place"></p>
+      <div id="wx-here-list"></div>
+    </div>
+    <div id="wx-trip" hidden>
+      <div id="wx-trip-set">
+        <label class="field">起登時間 <input id="wx-start" type="datetime-local"></label>
+        <label class="field">腳程
+          <select id="wx-pace">
+            <option value="0.75">快</option>
+            <option value="1">一般</option>
+            <option value="1.35">慢</option>
+          </select>
+        </label>
+      </div>
+      <p id="wx-trip-sum"></p>
+      <div id="wx-trip-list"></div>
+    </div>
+    <div class="btns"><button class="btn" id="wx-refresh" type="button">重新取得預報</button><span id="wx-note"></span></div>
+    <p class="hint" id="wx-credit"></p>
+  </section>
+
+  <section class="sheet" id="sheet-offline" hidden>
+    <h2>離線地圖<button class="x" type="button" data-close>關閉</button></h2>
+    <p class="hint">出發前先下載，山上沒訊號也能看地圖與 3D 地形。看過的地方會自動保留。</p>
+    <label class="field">最細層級
+      <select id="dl-zoom">
+        <option value="15">一般（較省空間）</option>
+        <option value="16" selected>詳細</option>
+        <option value="17">最詳細（檔案大）</option>
+      </select>
+    </label>
+    <div class="btns">
+      <button class="btn primary" id="dl-view" type="button">下載目前畫面範圍</button>
+      <button class="btn primary" id="dl-route" type="button" disabled>下載路線周邊</button>
+      <button class="btn" id="dl-cancel" type="button" hidden>取消</button>
+    </div>
+    <progress id="dl-prog" value="0" max="1" hidden></progress>
+    <p id="dl-status"></p>
+    <p id="dl-usage" class="hint"></p>
+    <div class="btns"><button class="btn danger" id="dl-clear" type="button">刪除所有離線地圖</button></div>
+  </section>
+
+  <section class="sheet" id="sheet-layers" hidden>
+    <h2>設定<button class="x" type="button" data-close>關閉</button></h2>
+    <label class="field">我的暱稱 <input id="set-name" type="text" maxlength="12" placeholder="隊友看到的名字" autocomplete="nickname"></label>
+    <label class="field">字體大小
+      <select id="font">
+        <option value="std">標準</option>
+        <option value="big">大</option>
+        <option value="huge">特大</option>
+      </select>
+    </label>
+    <label class="field">山名數量
+      <select id="peak-n">
+        <option value="6">6 座</option>
+        <option value="10">10 座</option>
+        <option value="15">15 座</option>
+      </select>
+    </label>
+    <label class="radio"><input type="radio" name="base" value="auto"> 自動（台灣用魯地圖，國外用 OpenTopoMap）</label>
+    <label class="radio"><input type="radio" name="base" value="rudy"> 台灣・魯地圖（登山等高線圖）</label>
+    <label class="radio"><input type="radio" name="base" value="photo"> 台灣・正射影像（國土測繪中心）</label>
+    <label class="radio"><input type="radio" name="base" value="topo"> 全球・OpenTopoMap</label>
+    <label class="radio"><input type="checkbox" id="opt-3d" checked> 3D 立體地形</label>
+    <label class="field">地表顏色
+      <select id="tint">
+        <option value="off">無</option>
+        <option value="h2">依海拔上色</option>
+        <option value="p2">衛星影像色</option>
+        <option value="g2">綠色</option>
+      </select>
+    </label>
+    <label class="field">地圖對比
+      <select id="contrast">
+        <option value="std">標準</option>
+        <option value="hi">加強</option>
+        <option value="max">最強</option>
+      </select>
+    </label>
+    <label class="field">地形陰影
+      <select id="shade">
+        <option value="off">關</option>
+        <option value="mid">中</option>
+        <option value="strong">強</option>
+      </select>
+    </label>
+  </section>
+</main>
+
+<div id="scan" hidden>
+  <video id="scan-video" playsinline muted></video>
+  <p>對準隊長手機上的 QR 碼</p>
+  <button class="btn" id="scan-cancel" type="button">取消</button>
+</div>
+
+<div id="photo" hidden>
+  <div id="photo-box"><img id="photo-img" alt=""></div>
+  <p id="photo-info"></p>
+  <input id="photo-note" type="text" maxlength="60" placeholder="說明（可不填）" autocomplete="off">
+  <div class="photo-btns">
+    <button class="btn" id="photo-zoom" type="button">放大</button>
+    <button class="btn danger" id="photo-del" type="button">刪除</button>
+    <button class="btn primary" id="photo-close" type="button">關閉</button>
+  </div>
+</div>
+<div id="mark" hidden>
+  <div id="mark-card">
+    <b id="mark-title">這裡是什麼？</b>
+    <div id="mark-chips"></div>
+    <input id="mark-name" type="text" maxlength="30" placeholder="或自己輸入名稱" autocomplete="off">
+    <div class="photo-btns">
+      <button class="btn danger" id="mark-del" type="button" hidden>刪除</button>
+      <button class="btn" id="mark-cancel" type="button">取消</button>
+      <button class="btn primary" id="mark-ok" type="button">確定</button>
+    </div>
+  </div>
+</div>
+<div id="replay-photo" hidden>
+  <div id="replay-box"><img id="replay-img" alt=""></div>
+  <p id="replay-cap"></p>
+  <div id="replay-bar"><div id="replay-left"></div></div>
+  <div class="photo-btns">
+    <button class="btn danger" id="replay-end" type="button">結束重播</button>
+    <button class="btn primary" id="replay-skip" type="button">略過</button>
+  </div>
+</div>
+<div id="pick" hidden>
+  <p id="pick-title"></p>
+  <div id="pick-grid"></div>
+  <div class="photo-btns">
+    <button class="btn" id="pick-cancel" type="button">取消</button>
+    <button class="btn primary" id="pick-add" type="button">加入</button>
+  </div>
+</div>
+<input id="photo-file" type="file" accept="image/*" capture="environment" hidden>
+<input id="photo-pick" type="file" accept="image/*" multiple hidden>
+
+<nav id="tabs">
+  <button type="button" data-sheet="route">路線</button>
+  <button type="button" data-sheet="rec" id="tab-rec">記錄</button>
+  <button type="button" data-sheet="team" id="tab-team">隊伍</button>
+  <button type="button" data-sheet="weather" id="tab-weather">天氣</button>
+  <button type="button" data-sheet="offline">離線</button>
+  <button type="button" data-sheet="layers">設定</button>
+</nav>
+
+<script src="vendor/maplibre-gl.js"></script>
+<script src="app.js?v=0.21.0b1"></script>
+<script src="team.js?v=0.21.0b1"></script>
+<script src="weather.js?v=0.21.0b1"></script>
+</body>
+</html>

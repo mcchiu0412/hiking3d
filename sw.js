@@ -1,5 +1,5 @@
 // Service worker: app shell + map tiles, so the app works without signal.
-const SHELL = 'shell-v105';
+const SHELL = 'shell-v106';
 const TILES = 'tiles-v1'; // must match TILE_CACHE in app.js
 const SHELL_FILES = [
   './', 'index.html', 'style.css', 'app.js', 'team.js', 'manifest.webmanifest', 'peaks.json', 'huts.json',
@@ -17,7 +17,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil((async () => {
     for (const k of await caches.keys()) {
-      if (k !== SHELL && k !== TILES) await caches.delete(k);
+      if (k !== SHELL && k !== TILES && !k.startsWith('beta-')) await caches.delete(k); // beta-: the trial copy under /beta/ keeps its own
     }
     await self.clients.claim();
   })());
