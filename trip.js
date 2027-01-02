@@ -158,13 +158,13 @@ function tripFit() {
   map.fitBounds([[w, s], [e, n]], { padding: 60, maxZoom: 15.5, duration: 800 });
 }
 
-// The map goes to the chosen day's line: the whole line, or, to go on drawing, its end when that is out of sight.
+// The map goes to the chosen day's line: to go on drawing, to where the drawing stopped; to cut it, the whole line.
 function tripShowDay(toEnd) {
   const P = trip.days[tripDay].pts;
   if (!P.length) return;
   const last = P[P.length - 1], bd = map.getBounds(), seen = (p) => bd.contains([p[0], p[1]]);
   if (toEnd && seen(last) && map.getZoom() >= 12) return; // already where the next point goes
-  if (P.length === 1 || (toEnd && P.some(seen) && map.getZoom() >= 12)) { map.easeTo({ center: [last[0], last[1]], zoom: Math.max(map.getZoom(), 14), duration: 600 }); return; }
+  if (P.length === 1 || toEnd) { map.easeTo({ center: [last[0], last[1]], zoom: Math.min(16, Math.max(map.getZoom(), 14)), duration: 600 }); return; }
   let w = 180, e = -180, s = 90, n = -90;
   for (const p of P) { if (p[0] < w) w = p[0]; if (p[0] > e) e = p[0]; if (p[1] < s) s = p[1]; if (p[1] > n) n = p[1]; }
   map.fitBounds([[w, s], [e, n]], { padding: { top: 70, bottom: 150, left: 50, right: 90 }, maxZoom: 15.5, duration: 700 });
